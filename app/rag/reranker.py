@@ -129,7 +129,8 @@ class LocalHeuristicReranker:
 
 
 def build_reranker(settings: AppSettings) -> Reranker:
-    if settings.rerank_base_url and settings.rerank_api_key:
+    """显式配置了 rerank_base_url 时启用在线/本地 BGE Reranker（API Key 可选，兼容本地无鉴权 vLLM/Xinference）。"""
+    if settings.rerank_base_url:
         return OpenAICompatibleBGEReranker(
             model_name=settings.rerank_model,
             base_url=settings.rerank_base_url,

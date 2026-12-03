@@ -89,17 +89,26 @@ class HeterogeneousLLMJudge:
         target_model: str,
         judge_llm: ChatLLM,
         secondary_judge_llm: ChatLLM | None = None,
+        extra_target_models: Sequence[str] | None = None,
         pass_threshold: float = PASS_THRESHOLD,
     ) -> None:
-        self._assert_heterogeneous(target_model, judge_llm.model_name, role="主裁判")
+        all_target_models: list[str] = [target_model]
+        for extra in extra_target_models or ():
+            if extra and extra not in all_target_models:
+                all_target_models.append(extra)
+
+        for tm in all_target_models:
+            self._assert_heterogeneous(tm, judge_llm.model_name, role="主裁判")
+            if secondary_judge_llm is not None:
+                self._assert_heterogeneous(tm, secondary_judge_llm.model_name, role="第二仲裁裁判")
         if secondary_judge_llm is not None:
-            self._assert_heterogeneous(target_model, secondary_judge_llm.model_name, role="第二仲裁裁判")
             if extract_model_family(judge_llm.model_name) == extract_model_family(secondary_judge_llm.model_name):
                 raise ValueError(
                     f"第二仲裁裁判({secondary_judge_llm.model_name})应与主裁判({judge_llm.model_name})异源，以降低共模误判。"
                 )
 
         self.target_model = target_model
+        self.extra_target_models = tuple(all_target_models[1:])
         self.judge_llm = judge_llm
         self.secondary_judge_llm = secondary_judge_llm
         self.pass_threshold = pass_threshold
@@ -286,16 +295,17 @@ class HeterogeneousLLMJudge:
                 final_critique = f"[第二裁判兜底] {s_critique}"
                 final_quote = s_quote
             elif not p_err and not s_err:
-                # 保守聚合：Rubric 逐项取交集、分数取两者较低值，严防裁判幻觉误放行
+                # 保守聚合：Rubric 逐项取交集，总分严格按交集 Rubric 重新计算，避免各扣不同项导致分数与 Rubric 矛盾
                 final_rubric = {k: (p_rubric.get(k, False) and s_rubric.get(k, False)) for k in RUBRIC_WEIGHTS}
-                final_score = min(p_score, s_score)
+                final_score = self._score_from_rubric(final_rubric)
                 final_critique = f"[主裁:{p_score:.0f}] {p_critique} | [复核:{s_score:.0f}] {s_critique}"
                 final_quote = p_quote or s_quote
                 pass_disagree = (p_score >= self.pass_threshold) != (s_score >= self.pass_threshold)
-                if pass_disagree or abs(p_score - s_score) > 15.0:
+                if pass_disagree or abs(p_score - s_score) > 15.0 or final_score < min(p_score, s_score):
                     reasons.append("PANEL_DISAGREEMENT")
                 elif (
                     not hard_failures
+                    and final_score >= GRAY_ZONE_HIGH
                     and p_score >= self.pass_threshold
                     and s_score >= self.pass_threshold
                     and min(p_score, s_score) >= GRAY_ZONE_HIGH

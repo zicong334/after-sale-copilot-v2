@@ -17,7 +17,7 @@ llm:
 
 fallback_llm:
   provider: openai_compatible
-  model: qwen-turbo
+  model: glm-4-flash
   base_url: ${UAT_FALLBACK_LLM_BASE_URL}
   api_key_env: UAT_FALLBACK_LLM_API_KEY
   timeout_seconds: 45

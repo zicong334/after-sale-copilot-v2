@@ -33,6 +33,7 @@ from app.llm.client import (
     build_target_llm,
 )
 from app.llm.router import FailoverChatLLM
+from app.pii import MaskingChatLLM
 from app.rag.embedder import DeterministicTestEmbedder, Embedder, build_embedder
 from app.rag.hybrid_retriever import HybridPolicyRetriever, parse_policy_markdown
 from app.rag.reranker import LocalHeuristicReranker, Reranker, build_reranker
@@ -64,6 +65,7 @@ def build_runtime_profile(
         "target_model": target_llm.model_name,
         "target_is_mock": target_llm.is_mock,
         "fallback_model": fallback_llm.model_name if fallback_llm is not None else None,
+        "pii_masking_enabled": isinstance(target_llm, MaskingChatLLM),
         "judge_model": judge_llm.model_name,
         "judge_is_mock": judge_llm.is_mock,
         "secondary_judge_model": secondary_judge_llm.model_name if secondary_judge_llm is not None else None,
@@ -84,9 +86,9 @@ def _assert_strict_real(profile: dict[str, Any], *, allow_stub_rag: bool) -> Non
         missing.append("异源裁判模型(Judge API Key)")
     if not allow_stub_rag:
         if profile["embedding_is_stub"]:
-            missing.append("真实 BGE Embedding 服务(Embedding API Key 或 sentence_transformers)")
+            missing.append("真实 BGE Embedding 服务(Embedding Base URL / API Key 或 sentence_transformers)")
         if profile["rerank_is_stub"]:
-            missing.append("真实 BGE Reranker 服务(Rerank API Key)")
+            missing.append("真实 BGE Reranker 服务(Rerank Base URL / API Key)")
     if missing:
         raise RuntimeError(
             "strict-real 校验失败：检测到以下组件仍处于 mock/stub 模式，禁止产出真模型基准报告："
@@ -139,17 +141,15 @@ def run_evaluation(
         rrf_k=cfg.rrf_k,
         top_k_recall=cfg.top_k_recall,
         top_k_final=cfg.top_k_final,
+        similarity_threshold=cfg.rag_similarity_threshold,
     )
     retriever.index_docs(parse_policy_markdown(PROJECT_ROOT / "data" / "policies"))
     docs_map = retriever.docs_map()
 
     raw_target_llm = build_target_llm(cfg)
     fallback_llm = build_fallback_llm(cfg)
-    target_llm: ChatLLM = (
-        FailoverChatLLM(primary=raw_target_llm, fallback=fallback_llm)
-        if fallback_llm is not None
-        else raw_target_llm
-    )
+    failover_llm = FailoverChatLLM(primary=raw_target_llm, fallback=fallback_llm)
+    target_llm: ChatLLM = MaskingChatLLM(failover_llm, rule_engine=rule_engine)
     judge_llm = build_judge_llm(cfg)
     resolved_secondary = (
         secondary_judge_llm if secondary_judge_llm is not None else build_secondary_judge_llm(cfg)
@@ -168,10 +168,12 @@ def run_evaluation(
         _assert_strict_real(profile, allow_stub_rag=allow_stub_rag)
 
     workflow = AfterSaleWorkflow(rule_engine=rule_engine, retriever=retriever, llm=target_llm)
+    extra_targets = [fallback_llm.model_name] if fallback_llm is not None else []
     judge = HeterogeneousLLMJudge(
         target_model=target_llm.model_name,
         judge_llm=judge_llm,
         secondary_judge_llm=resolved_secondary,
+        extra_target_models=extra_targets,
     )
 
     eval_file = cases_path or (PROJECT_ROOT / "data" / "eval" / "eval_cases.json")
@@ -280,16 +282,19 @@ def run_judge_calibration(
     """用人工标注校准样集（judge_calibration.json）检验裁判模型本身的一致率与 Cohen's Kappa。"""
     cfg = settings or load_settings()
     target_llm = build_target_llm(cfg)
+    fallback_llm = build_fallback_llm(cfg)
     active_judge = judge_llm or build_judge_llm(cfg)
     active_secondary = secondary_judge_llm if secondary_judge_llm is not None else build_secondary_judge_llm(cfg)
     if strict_real and active_judge.is_mock:
         raise RuntimeError("strict-real 校准失败：异源裁判模型仍为 mock，请配置真实 Judge API Key。")
 
     docs_map = {d.clause_id: d for d in parse_policy_markdown(PROJECT_ROOT / "data" / "policies")}
+    extra_targets = [fallback_llm.model_name] if fallback_llm is not None else []
     judge = HeterogeneousLLMJudge(
         target_model=target_llm.model_name,
         judge_llm=active_judge,
         secondary_judge_llm=active_secondary,
+        extra_target_models=extra_targets,
     )
 
     cal_file = calibration_path or (PROJECT_ROOT / "data" / "eval" / "judge_calibration.json")

@@ -18,7 +18,12 @@ from app.db import build_engine, build_session_factory, init_db, purge_expired_a
 from app.llm.client import build_fallback_llm, build_target_llm
 from app.llm.router import FailoverChatLLM
 from app.models import AfterSaleTicket, AuditLog, Order, utc_now
-from app.order_flow import cancel_after_sale, initiate_after_sale, review_after_sale
+from app.order_flow import (
+    cancel_after_sale,
+    finalize_delivered_after_sale,
+    reserve_after_sale,
+    review_after_sale,
+)
 from app.pii import MaskingChatLLM, PIIMasker
 from app.rag.embedder import build_embedder
 from app.rag.hybrid_retriever import HybridPolicyRetriever, parse_policy_markdown
@@ -96,6 +101,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         rrf_k=cfg.rrf_k,
         top_k_recall=cfg.top_k_recall,
         top_k_final=cfg.top_k_final,
+        similarity_threshold=cfg.rag_similarity_threshold,
     )
     with session_factory() as s:
         retriever.index_docs(parse_policy_markdown(PROJECT_ROOT / "data" / "policies"), session=s)
@@ -270,7 +276,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                 ]
             }
 
-    # 接口 1：买家发起售后（自动按待发货拦截 / 运输中拦件 / 已签收进 AI 判责分流）
+    # 接口 1：买家发起售后（短事务 1 占位释放连接 -> 脱离 DB 事务调用 AI 判责 -> 短事务 2 行锁回写）
     @app.post("/api/v2/after-sales/initiate")
     def api_initiate(
         req: InitiateRequest,
@@ -280,36 +286,66 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         assert_customer_scope(identity, req.customer_id)
         _inc_counter("requests_total")
         t0 = time.perf_counter()
-        with session_factory() as s:
-            def _run_ai(order: Order, reason: str, message: str) -> dict[str, Any]:
-                out = workflow.run(
-                    user_input=message or f"订单 {order.order_id} 申请{reason}",
-                    customer_id=req.customer_id,
-                    order={
-                        "order_id": order.order_id,
-                        "customer_id": order.customer_id,
-                        "status": order.status,
-                        "amount_cents": order.amount_cents,
-                        "category": order.category,
-                        "days_since_delivery": order.days_since_delivery(),
-                        "reason": reason,
-                        "force_judge": True,
-                    },
-                )
-                return dict(out)
 
+        # 短事务 1：锁定订单并落占位单，立即释放数据库连接
+        with session_factory() as s:
             try:
-                outcome = initiate_after_sale(
+                reserved = reserve_after_sale(
                     s,
                     order_id=req.order_id,
                     customer_id=req.customer_id,
                     reason=req.reason,
-                    user_message=req.user_message,
                     rule_engine=rule_engine,
-                    ai_judge_fn=_run_ai,
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if reserved.immediate_outcome is not None:
+            outcome = reserved.immediate_outcome
+        else:
+            # 脱离数据库事务调用外部大模型，避免长事务占满连接池
+            snap = reserved.order_snapshot
+            try:
+                ai_out = dict(
+                    workflow.run(
+                        user_input=req.user_message or f"订单 {snap.order_id} 申请{req.reason}",
+                        customer_id=req.customer_id,
+                        order={
+                            "order_id": snap.order_id,
+                            "customer_id": snap.customer_id,
+                            "status": snap.status,
+                            "amount_cents": snap.amount_cents,
+                            "category": snap.category,
+                            "days_since_delivery": snap.days_since_delivery(),
+                            "reason": req.reason,
+                            "force_judge": True,
+                        },
+                    )
+                )
+            except Exception:
+                with session_factory() as s:
+                    finalize_delivered_after_sale(
+                        s,
+                        ticket_id=reserved.ticket_id,
+                        order_status=snap.status,
+                        ai_out={
+                            "verdict": "NEED_HUMAN",
+                            "reply": "智能判责服务暂不可用，已自动转交人工坐席处理。",
+                            "evidence_summary": "",
+                            "agent_suggestion": "AI 判责调用异常，已降级转人工审核。",
+                            "citations": [],
+                        },
+                    )
+                raise
+
+            # 短事务 2：行锁工单回写判责结果
+            with session_factory() as s:
+                outcome = finalize_delivered_after_sale(
+                    s,
+                    ticket_id=reserved.ticket_id,
+                    order_status=snap.status,
+                    ai_out=ai_out,
+                )
 
         _record_latency((time.perf_counter() - t0) * 1000.0)
         return {

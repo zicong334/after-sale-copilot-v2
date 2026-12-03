@@ -1,15 +1,15 @@
-"""核心后端订单售后状态机（清晰区分确定性后端流程与大模型介入环节）。
+"""核心后端订单售后状态机（短事务拆解 + 行锁 + 库级部分唯一索引防并发重复建单）。
 
 主流程：
-1. 买家发起售后 -> 校验订单归属 -> 创建售后单 (PENDING)
+1. 买家发起售后 -> 短事务锁定订单、校验归属与活跃单唯一性 -> 落 PENDING 占位（或直出拦截单）并立即提交释放连接；
 2. 按订单物流状态分流：
    - PAID（待发货）    -> 后端直接拦截仓库发货 -> 转人工极速退款审核 (PENDING_REVIEW)，不调大模型
    - SHIPPED（运输中） -> 判断快递是否支持在途拦件（如 JD/SF）：
                           支持 -> 发起拦件 (INTERCEPTING)
                           不支持 -> 提示买家收货时当面拒收 (PENDING_REVIEW)
-   - DELIVERED（已签收）-> 进入【大模型核心介入点：售后协商与智能判责】
-3. 任意非终态下买家主动取消售后 -> 立即置 CANCELLED 并撤销拦截
-4. 涉及退款/赔付的售后单，最终必须由人工坐席调用 review_ticket 审核批准或驳回
+   - DELIVERED（已签收）-> 脱离 DB 事务调用大模型判责 -> 再开短事务行锁回写判责结果（若期间已被取消则不覆盖）
+3. 任意非终态下买家主动取消售后 -> 行锁校验并置 CANCELLED，终止后续流程
+4. 涉及退款/赔付的售后单 -> 行锁校验，最终必须由人工坐席审核批准或驳回
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import AfterSaleTicket, Order, utc_now
@@ -38,20 +39,32 @@ class FlowOutcome:
     citations: list[dict[str, Any]]
 
 
-def initiate_after_sale(
+@dataclass
+class ReservedTicket:
+    """短事务 1 的提交产物：非已签收订单直接携带 outcome，已签收订单携带脱敏/快照字段供脱离事务调用 LLM。"""
+
+    ticket_id: str
+    order_snapshot: Order
+    immediate_outcome: FlowOutcome | None = None
+
+
+def reserve_after_sale(
     session: Session,
     *,
     order_id: str,
     customer_id: str,
     reason: str,
-    user_message: str,
     rule_engine: AfterSaleRuleEngine,
-    ai_judge_fn: Callable[[Order, str, str], dict[str, Any]],
-) -> FlowOutcome:
-    """买家发起售后主入口（内置同订单防重复活跃售后单幂等护栏）。"""
-    order = session.get(Order, order_id)
+) -> ReservedTicket:
+    """短事务 1：行锁订单 + 活跃单唯一性占位并立即提交，绝不持锁等待外部 LLM。"""
+    order = session.execute(
+        select(Order).where(Order.order_id == order_id).with_for_update()
+    ).scalar_one_or_none()
     if order is None or order.customer_id != customer_id:
         raise ValueError("订单不存在或无权操作该订单")
+
+    if order.status not in {"PAID", "SHIPPED", "DELIVERED"}:
+        raise ValueError(f"当前订单状态 {order.status} 无法发起新的售后申请")
 
     existing = session.execute(
         select(AfterSaleTicket)
@@ -71,15 +84,13 @@ def initiate_after_sale(
         status="PENDING",
     )
 
-    # 分支 1：待发货 -> 纯后端仓库拦截，无需调用大模型
+    immediate: FlowOutcome | None = None
     if order.status == "PAID":
         ticket.status = "PENDING_REVIEW"
         ticket.ai_verdict = "NOT_APPLICABLE"
         ticket.agent_suggestion = "订单尚未发货，已触发仓库拦截出库，请人工确认极速退款。"
-        session.add(ticket)
-        session.commit()
-        return FlowOutcome(
-            ticket_id=ticket.ticket_id,
+        immediate = FlowOutcome(
+            ticket_id="",
             order_id=order.order_id,
             order_status=order.status,
             ticket_status=ticket.status,
@@ -88,9 +99,7 @@ def initiate_after_sale(
             message="您的订单尚未发货，系统已自动拦截仓库出库并提交人工极速退款审核。",
             citations=[],
         )
-
-    # 分支 2：运输中 -> 纯后端快递拦件判断，无需调用大模型
-    if order.status == "SHIPPED":
+    elif order.status == "SHIPPED":
         if rule_engine.supports_transit_intercept(order.carrier):
             ticket.status = "INTERCEPTING"
             ticket.ai_verdict = "NOT_APPLICABLE"
@@ -101,10 +110,8 @@ def initiate_after_sale(
             ticket.ai_verdict = "NOT_APPLICABLE"
             ticket.agent_suggestion = f"快递({order.carrier})不支持在途拦截，已引导买家当面拒收。"
             msg = f"您的包裹正在运输中，当前快递（{order.carrier}）暂不支持中途拦截，建议您在派送时当面拒收，包裹退回后为您办理退款。"
-        session.add(ticket)
-        session.commit()
-        return FlowOutcome(
-            ticket_id=ticket.ticket_id,
+        immediate = FlowOutcome(
+            ticket_id="",
             order_id=order.order_id,
             order_status=order.status,
             ticket_status=ticket.status,
@@ -114,42 +121,136 @@ def initiate_after_sale(
             citations=[],
         )
 
-    # 分支 3：已签收 -> 进入大模型核心判责与协商工作流
-    if order.status == "DELIVERED":
-        ai_out = ai_judge_fn(order, reason, user_message)
-        verdict = str(ai_out.get("verdict", "NEED_HUMAN"))
-        reply = str(ai_out.get("reply", ""))
-        citations = list(ai_out.get("citations") or [])
+    # 拷贝脱游离态快照，确保脱离事务后调用 LLM 不触发任何数据库懒加载
+    order_snapshot = Order(
+        order_id=order.order_id,
+        customer_id=order.customer_id,
+        status=order.status,
+        carrier=order.carrier,
+        category=order.category,
+        amount_cents=order.amount_cents,
+        created_at=order.created_at,
+        delivered_at=order.delivered_at,
+    )
 
-        if verdict == "ELIGIBLE":
-            ticket.status = "PENDING_REVIEW"
-        elif verdict == "INELIGIBLE":
-            ticket.status = "REJECTED_BY_POLICY"
-        else:
-            ticket.status = "ESCALATED"
-
-        ticket.ai_verdict = verdict
-        ticket.ai_evidence = str(ai_out.get("evidence_summary") or "")
-        ticket.agent_suggestion = str(ai_out.get("agent_suggestion") or reply)
-        session.add(ticket)
+    session.add(ticket)
+    try:
         session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise ValueError(f"订单 {order_id} 已存在活跃售后单，请勿重复提交") from exc
+
+    if immediate is not None:
+        immediate.ticket_id = ticket.ticket_id
+    return ReservedTicket(ticket_id=ticket.ticket_id, order_snapshot=order_snapshot, immediate_outcome=immediate)
+
+
+def finalize_delivered_after_sale(
+    session: Session,
+    *,
+    ticket_id: str,
+    order_status: str,
+    ai_out: dict[str, Any],
+) -> FlowOutcome:
+    """短事务 2：行锁工单回写大模型判责结果；若期间买家已取消则尊重终态不覆盖。"""
+    ticket = session.execute(
+        select(AfterSaleTicket).where(AfterSaleTicket.ticket_id == ticket_id).with_for_update()
+    ).scalar_one_or_none()
+    if ticket is None:
+        raise ValueError("售后单不存在")
+
+    verdict = str(ai_out.get("verdict", "NEED_HUMAN"))
+    reply = str(ai_out.get("reply", ""))
+    citations = list(ai_out.get("citations") or [])
+
+    if ticket.status in TERMINAL_TICKET_STATUSES:
         return FlowOutcome(
             ticket_id=ticket.ticket_id,
-            order_id=order.order_id,
-            order_status=order.status,
+            order_id=ticket.order_id,
+            order_status=order_status,
             ticket_status=ticket.status,
             used_llm=True,
-            ai_verdict=verdict,
-            message=reply,
-            citations=citations,
+            ai_verdict=ticket.ai_verdict,
+            message=f"售后单已处于终态({ticket.status})，未覆盖既有状态。",
+            citations=[],
         )
 
-    raise ValueError(f"当前订单状态 {order.status} 无法发起新的售后申请")
+    if verdict == "ELIGIBLE":
+        ticket.status = "PENDING_REVIEW"
+    elif verdict == "INELIGIBLE":
+        ticket.status = "REJECTED_BY_POLICY"
+    else:
+        ticket.status = "ESCALATED"
+
+    ticket.ai_verdict = verdict
+    ticket.ai_evidence = str(ai_out.get("evidence_summary") or "")
+    ticket.agent_suggestion = str(ai_out.get("agent_suggestion") or reply)
+    ticket.updated_at = utc_now()
+    session.commit()
+    return FlowOutcome(
+        ticket_id=ticket.ticket_id,
+        order_id=ticket.order_id,
+        order_status=order_status,
+        ticket_status=ticket.status,
+        used_llm=True,
+        ai_verdict=verdict,
+        message=reply,
+        citations=citations,
+    )
+
+
+def initiate_after_sale(
+    session: Session,
+    *,
+    order_id: str,
+    customer_id: str,
+    reason: str,
+    user_message: str,
+    rule_engine: AfterSaleRuleEngine,
+    ai_judge_fn: Callable[[Order, str, str], dict[str, Any]],
+) -> FlowOutcome:
+    """买家发起售后统一入口（内部按短事务 1 占位 -> 脱离事务调用 LLM -> 短事务 2 回写执行）。"""
+    reserved = reserve_after_sale(
+        session,
+        order_id=order_id,
+        customer_id=customer_id,
+        reason=reason,
+        rule_engine=rule_engine,
+    )
+    if reserved.immediate_outcome is not None:
+        return reserved.immediate_outcome
+
+    try:
+        ai_out = ai_judge_fn(reserved.order_snapshot, reason, user_message)
+    except Exception:
+        # 若外部 LLM 链路抛出非预期异常，立即回写 ESCALATED 防止工单永久卡在 PENDING
+        finalize_delivered_after_sale(
+            session,
+            ticket_id=reserved.ticket_id,
+            order_status=reserved.order_snapshot.status,
+            ai_out={
+                "verdict": "NEED_HUMAN",
+                "reply": "智能判责服务暂不可用，已自动转交人工坐席处理。",
+                "evidence_summary": "",
+                "agent_suggestion": "AI 判责调用异常，已降级转人工审核。",
+                "citations": [],
+            },
+        )
+        raise
+
+    return finalize_delivered_after_sale(
+        session,
+        ticket_id=reserved.ticket_id,
+        order_status=reserved.order_snapshot.status,
+        ai_out=ai_out,
+    )
 
 
 def cancel_after_sale(session: Session, *, ticket_id: str, customer_id: str) -> AfterSaleTicket:
-    """买家在中途主动取消售后，终止后续拦截或审核流程。"""
-    ticket = session.get(AfterSaleTicket, ticket_id)
+    """买家在中途主动取消售后（行锁防并发审单撞车），终止后续拦截或审核流程。"""
+    ticket = session.execute(
+        select(AfterSaleTicket).where(AfterSaleTicket.ticket_id == ticket_id).with_for_update()
+    ).scalar_one_or_none()
     if ticket is None or ticket.customer_id != customer_id:
         raise ValueError("售后单不存在或无权操作")
     if ticket.status in TERMINAL_TICKET_STATUSES:
@@ -169,8 +270,10 @@ def review_after_sale(
     approve: bool,
     note: str = "",
 ) -> AfterSaleTicket:
-    """人工坐席最终审核：涉及退款/赔付的环节必须经人工确认，永不自动打款。"""
-    ticket = session.get(AfterSaleTicket, ticket_id)
+    """人工坐席最终审核（行锁防并发重复审单或与买家取消撞车，赔付必经人工）。"""
+    ticket = session.execute(
+        select(AfterSaleTicket).where(AfterSaleTicket.ticket_id == ticket_id).with_for_update()
+    ).scalar_one_or_none()
     if ticket is None:
         raise ValueError("售后单不存在")
     if ticket.status in TERMINAL_TICKET_STATUSES:
@@ -182,7 +285,9 @@ def review_after_sale(
     ticket.updated_at = utc_now()
 
     if approve:
-        order = session.get(Order, ticket.order_id)
+        order = session.execute(
+            select(Order).where(Order.order_id == ticket.order_id).with_for_update()
+        ).scalar_one_or_none()
         if order is not None:
             order.status = "REFUNDED"
 

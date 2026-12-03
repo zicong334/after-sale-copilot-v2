@@ -241,6 +241,9 @@ class IntentNode:
                     temperature=0.0,
                 )
                 intent = str(parsed.get("intent") or "").strip()
+                if order is None and intent == "order_judge":
+                    logger.warning("未关联订单但在线意图分类返回 order_judge，已代码级硬钳制为 policy_qa。")
+                    intent = "policy_qa"
                 llm_reason = str(parsed.get("reason") or "").strip()
                 final_reason = (
                     str(order["reason"]).strip()

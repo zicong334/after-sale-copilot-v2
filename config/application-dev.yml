@@ -16,9 +16,10 @@ llm:
   timeout_seconds: 45
 
 fallback_llm:
+  # 与主模型(deepseek)、主裁判(qwen)、第二裁判(openai)四者均异族，避免降级触发同源裁判冲突
   provider: openai_compatible
-  model: qwen-turbo
-  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  model: glm-4-flash
+  base_url: https://open.bigmodel.cn/api/paas/v4
   api_key_env: DEV_FALLBACK_LLM_API_KEY
   timeout_seconds: 45
 
@@ -39,8 +40,8 @@ secondary_judge_llm:
   timeout_seconds: 45
 
 rag:
-  embedding_provider: openai_compatible  # 生产/开发可指向 BGE Serving API；无 Key 时优雅回退本地/测试模式
-  embedding_base_url: http://127.0.0.1:8081/v1
+  embedding_provider: openai_compatible  # 通过 DEV_EMBEDDING_BASE_URL 指定云端或本地无鉴权 BGE 服务；留空回退本地 stub
+  embedding_base_url: ${DEV_EMBEDDING_BASE_URL}
   embedding_api_key_env: DEV_EMBEDDING_API_KEY
-  rerank_base_url: http://127.0.0.1:8082/v1
+  rerank_base_url: ${DEV_RERANK_BASE_URL}
   rerank_api_key_env: DEV_RERANK_API_KEY

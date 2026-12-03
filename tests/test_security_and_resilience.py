@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 from sqlalchemy import inspect
+from sqlalchemy.exc import IntegrityError
 
 from app.agent.nodes.verify_node import VerifyNode
 from app.agent.workflow import AfterSaleWorkflow
@@ -20,8 +21,13 @@ from app.eval.badcases import promote_badcase_to_draft
 from app.llm.client import parse_json_payload
 from app.llm.router import CircuitBreaker, FailoverChatLLM, LLMDegradedError
 from app.main import create_app
-from app.models import AuditLog, Order, utc_now
-from app.order_flow import cancel_after_sale, initiate_after_sale
+from app.models import AfterSaleTicket, AuditLog, Order, utc_now
+from app.order_flow import (
+    cancel_after_sale,
+    finalize_delivered_after_sale,
+    initiate_after_sale,
+    reserve_after_sale,
+)
 from app.pii import MaskingChatLLM, PIIMasker
 from app.rag.embedder import build_embedder
 from app.rag.hybrid_retriever import HybridPolicyRetriever, parse_policy_markdown
@@ -294,7 +300,7 @@ def test_circuit_breaker_single_probe_backoff_failover_and_degraded_template(mon
     monkeypatch.setenv("DEV_FALLBACK_LLM_API_KEY", "sk-fallback-test")
     dev_app = create_app(load_settings(env="dev"))
     assert dev_app.state.llm_router.fallback is not None
-    assert dev_app.state.llm_router.fallback.model_name == "qwen-turbo"
+    assert dev_app.state.llm_router.fallback.model_name == "glm-4-flash"
 
     # 2. 半开单探针防惊群 + 指数退避 + 有界 deque
     now = [0.0]
@@ -513,6 +519,109 @@ def test_duplicate_ticket_guard_allows_reopen_after_cancel():
         assert t2.ticket_id != t1.ticket_id
 
 
+def test_short_transaction_cancel_race_and_partial_unique_index():
+    from app.db import build_session_factory, init_db
+
+    settings = load_settings(env="test")
+    engine = build_engine(settings)
+    init_db(engine)
+    factory = build_session_factory(engine)
+
+    with factory() as s:
+        # 1. 数据库级部分唯一索引：同一订单严禁并发写入两条活跃售后单；终态 CANCELLED 后允许重开
+        s.add(
+            Order(
+                order_id="ORD-RACE-1",
+                customer_id="c1",
+                status="DELIVERED",
+                carrier="SF",
+                amount_cents=19900,
+                delivered_at=utc_now() - dt.timedelta(days=2),
+            )
+        )
+        s.commit()
+
+        t_a = AfterSaleTicket(
+            ticket_id="AS-RACE-A",
+            order_id="ORD-RACE-1",
+            customer_id="c1",
+            reason="七天无理由",
+            status="PENDING",
+            ai_verdict="NOT_APPLICABLE",
+        )
+        s.add(t_a)
+        s.commit()
+
+        t_b = AfterSaleTicket(
+            ticket_id="AS-RACE-B",
+            order_id="ORD-RACE-1",
+            customer_id="c1",
+            reason="七天无理由",
+            status="PENDING",
+            ai_verdict="NOT_APPLICABLE",
+        )
+        s.add(t_b)
+        with pytest.raises(IntegrityError):
+            s.commit()
+        s.rollback()
+
+        t_a_db = s.get(AfterSaleTicket, "AS-RACE-A")
+        assert t_a_db is not None
+        t_a_db.status = "CANCELLED"
+        s.commit()
+
+        s.add(
+            AfterSaleTicket(
+                ticket_id="AS-RACE-C",
+                order_id="ORD-RACE-1",
+                customer_id="c1",
+                reason="七天无理由",
+                status="PENDING",
+                ai_verdict="NOT_APPLICABLE",
+            )
+        )
+        s.commit()
+
+        # 2. 短事务拆分竞态保护：阶段一先占位 PENDING，外部 LLM 执行期间买家取消工单，阶段二回写绝不覆盖 CANCELLED
+        s.add(
+            Order(
+                order_id="ORD-RACE-2",
+                customer_id="c1",
+                status="DELIVERED",
+                carrier="SF",
+                amount_cents=19900,
+                delivered_at=utc_now() - dt.timedelta(days=2),
+            )
+        )
+        s.commit()
+
+        reserved = reserve_after_sale(
+            s,
+            order_id="ORD-RACE-2",
+            customer_id="c1",
+            reason="七天无理由",
+            rule_engine=AfterSaleRuleEngine(),
+        )
+        assert reserved.immediate_outcome is None
+        reserved_row = s.get(AfterSaleTicket, reserved.ticket_id)
+        assert reserved_row is not None and reserved_row.status == "PENDING"
+
+        # 外部 LLM 尚未返回期间，买家主动取消
+        cancelled = cancel_after_sale(s, ticket_id=reserved.ticket_id, customer_id="c1")
+        assert cancelled.status == "CANCELLED"
+
+        # 阶段二短事务回写 LLM 判责结果：必须保留 CANCELLED，不得篡改为 PENDING_REVIEW
+        finalized = finalize_delivered_after_sale(
+            s,
+            ticket_id=reserved.ticket_id,
+            order_status=reserved.order_snapshot.status,
+            ai_out={"verdict": "ELIGIBLE", "reply": "符合七天无理由退货条件，已提交人工审核。"},
+        )
+        assert finalized.ticket_status == "CANCELLED"
+        order_row = s.get(Order, "ORD-RACE-2")
+        assert order_row is not None and order_row.status == "DELIVERED"
+
+
 def test_badcase_promotion_sanitizes_pii_into_isolated_drafts(tmp_path: Path):
     draft_file = promote_badcase_to_draft(
         source_id="TICKET-99",
@@ -561,14 +670,20 @@ def test_alembic_bidirectional_migration(monkeypatch, tmp_path: Path):
 
     command.upgrade(alembic_cfg, "head")
     engine = build_engine(load_settings(env="test"))
-    tables = set(inspect(engine).get_table_names())
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
     assert {"orders", "after_sale_tickets", "policy_chunks", "audit_logs", "eval_runs"} <= tables
+    ticket_indexes = {idx["name"] for idx in inspector.get_indexes("after_sale_tickets")}
+    assert "uq_after_sale_tickets_active_order" in ticket_indexes
 
     command.downgrade(alembic_cfg, "base")
     tables_after_down = set(inspect(engine).get_table_names())
     assert "orders" not in tables_after_down
 
     command.upgrade(alembic_cfg, "head")
-    tables_reup = set(inspect(engine).get_table_names())
+    inspector_reup = inspect(engine)
+    tables_reup = set(inspector_reup.get_table_names())
     assert {"orders", "after_sale_tickets", "policy_chunks", "audit_logs", "eval_runs"} <= tables_reup
+    reup_indexes = {idx["name"] for idx in inspector_reup.get_indexes("after_sale_tickets")}
+    assert "uq_after_sale_tickets_active_order" in reup_indexes
     engine.dispose()

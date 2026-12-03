@@ -1,20 +1,27 @@
-"""标准大模型混合检索器：BGE 语义向量召回 + BM25 稀疏召回 + RRF 融合 + BGE Reranker 精排。"""
+"""标准大模型混合检索器：BGE 语义向量召回 + BM25 稀疏召回 + RRF 融合 + BGE Reranker 精排。
+
+并发与热更新设计：
+- 索引构建（含外部 Embedding API 耗时调用）在锁外完成，构造不可变 _IndexSnapshot 后在 RLock 内原子替换引用；
+- 热更新持久化到 policy_chunks 表时同步删除已从 Markdown 中移除的失效旧条款；
+- 真实 BGE Reranker 自动接入配置的 similarity_threshold（如 0.35），离线启发式精排保持 0.01 兼容阈值。
+"""
 from __future__ import annotations
 
-import json
-import re
 from dataclasses import dataclass
+import json
 from pathlib import Path
+import re
+import threading
 from typing import Sequence
 
 import numpy as np
 from rank_bm25 import BM25Plus
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models import PolicyChunk, utc_now
 from app.rag.embedder import Embedder
-from app.rag.reranker import CandidateDoc, RankedDoc, Reranker
+from app.rag.reranker import CandidateDoc, LocalHeuristicReranker, RankedDoc, Reranker
 
 _CLAUSE_HEADING_RE = re.compile(r"^##\s+((?:RP|LP)-\d{2})\s+(.+?)\s*$", re.MULTILINE)
 _TOKEN_RE = re.compile(r"[\u4e00-\u9fff]|[a-z0-9]+")
@@ -26,11 +33,18 @@ def tokenize_zh(text: str) -> list[str]:
     return chars + bigrams
 
 
-@dataclass
+@dataclass(frozen=True)
 class PolicyDoc:
     clause_id: str
     title: str
     content: str
+
+
+@dataclass(frozen=True)
+class _IndexSnapshot:
+    docs: tuple[PolicyDoc, ...]
+    vectors: np.ndarray
+    bm25: BM25Plus | None
 
 
 def parse_policy_markdown(directory: Path) -> list[PolicyDoc]:
@@ -48,7 +62,7 @@ def parse_policy_markdown(directory: Path) -> list[PolicyDoc]:
 
 
 class HybridPolicyRetriever:
-    """BGE 向量检索 + BM25 关键词检索 + RRF 融合 + BGE Reranker 精排。"""
+    """线程安全的 BGE 向量检索 + BM25 关键词检索 + RRF 融合 + BGE Reranker 精排。"""
 
     def __init__(
         self,
@@ -58,34 +72,54 @@ class HybridPolicyRetriever:
         rrf_k: int = 60,
         top_k_recall: int = 10,
         top_k_final: int = 3,
-        min_score: float = 0.01,
+        min_score: float | None = None,
+        similarity_threshold: float = 0.35,
     ) -> None:
         self.embedder = embedder
         self.reranker = reranker
         self.rrf_k = rrf_k
         self.top_k_recall = top_k_recall
         self.top_k_final = top_k_final
-        self.min_score = min_score
+        if min_score is not None:
+            self.min_score = float(min_score)
+        elif isinstance(reranker, LocalHeuristicReranker):
+            self.min_score = 0.01
+        else:
+            # 真实 Cross-Encoder Reranker 输出 [0, 1] 相关性分数，直接接入配置阈值
+            self.min_score = float(similarity_threshold)
 
-        self._docs: list[PolicyDoc] = []
-        self._vectors: np.ndarray = np.zeros((0, 1), dtype=np.float32)
-        self._bm25: BM25Plus | None = None
+        self._lock = threading.RLock()
+        self._snapshot = _IndexSnapshot(
+            docs=(),
+            vectors=np.zeros((0, 1), dtype=np.float32),
+            bm25=None,
+        )
 
     def index_docs(self, docs: Sequence[PolicyDoc], session: Session | None = None) -> int:
-        """构建向量与 BM25 索引；若传入 DB Session 则同步持久化到 policy_chunks 表。"""
-        self._docs = list(docs)
-        if not self._docs:
-            self._vectors = np.zeros((0, 1), dtype=np.float32)
-            self._bm25 = None
-            return 0
-
-        corpus_texts = [f"{d.title} {d.content}" for d in self._docs]
-        self._vectors = self.embedder.embed_texts(corpus_texts)
-        self._bm25 = BM25Plus([tokenize_zh(t) for t in corpus_texts])
+        """锁外构建新索引快照并原子替换；若传入 DB Session 则同步 upsert 并清理已删除的失效条款。"""
+        doc_tuple = tuple(docs)
+        if not doc_tuple:
+            new_snap = _IndexSnapshot(
+                docs=(),
+                vectors=np.zeros((0, 1), dtype=np.float32),
+                bm25=None,
+            )
+            vectors = new_snap.vectors
+        else:
+            corpus_texts = [f"{d.title} {d.content}" for d in doc_tuple]
+            vectors = self.embedder.embed_texts(corpus_texts)
+            bm25 = BM25Plus([tokenize_zh(t) for t in corpus_texts])
+            new_snap = _IndexSnapshot(docs=doc_tuple, vectors=vectors, bm25=bm25)
 
         if session is not None:
             now = utc_now()
-            for doc, vec in zip(self._docs, self._vectors):
+            active_ids = {d.clause_id for d in doc_tuple}
+            if active_ids:
+                session.execute(delete(PolicyChunk).where(PolicyChunk.clause_id.notin_(active_ids)))
+            else:
+                session.execute(delete(PolicyChunk))
+
+            for doc, vec in zip(doc_tuple, vectors):
                 row = session.get(PolicyChunk, doc.clause_id)
                 vec_str = json.dumps([round(float(x), 6) for x in vec.tolist()])
                 if row is None:
@@ -106,36 +140,50 @@ class HybridPolicyRetriever:
                     row.embedding_json = vec_str
                     row.updated_at = now
             session.commit()
-        return len(self._docs)
+
+        with self._lock:
+            self._snapshot = new_snap
+        return len(doc_tuple)
 
     def load_from_db(self, session: Session) -> int:
         rows = session.execute(select(PolicyChunk).order_by(PolicyChunk.clause_id)).scalars().all()
         if not rows:
+            with self._lock:
+                self._snapshot = _IndexSnapshot(
+                    docs=(),
+                    vectors=np.zeros((0, 1), dtype=np.float32),
+                    bm25=None,
+                )
             return 0
-        self._docs = [PolicyDoc(clause_id=r.clause_id, title=r.title, content=r.content) for r in rows]
-        self._vectors = np.asarray([json.loads(r.embedding_json) for r in rows], dtype=np.float32)
-        self._bm25 = BM25Plus([tokenize_zh(f"{d.title} {d.content}") for d in self._docs])
-        return len(self._docs)
+        doc_tuple = tuple(PolicyDoc(clause_id=r.clause_id, title=r.title, content=r.content) for r in rows)
+        vectors = np.asarray([json.loads(r.embedding_json) for r in rows], dtype=np.float32)
+        bm25 = BM25Plus([tokenize_zh(f"{d.title} {d.content}") for d in doc_tuple])
+        with self._lock:
+            self._snapshot = _IndexSnapshot(docs=doc_tuple, vectors=vectors, bm25=bm25)
+        return len(doc_tuple)
 
     def title_map(self) -> dict[str, str]:
-        return {d.clause_id: d.title for d in self._docs}
+        snap = self._snapshot
+        return {d.clause_id: d.title for d in snap.docs}
 
     def docs_map(self) -> dict[str, PolicyDoc]:
-        return {d.clause_id: d for d in self._docs}
+        snap = self._snapshot
+        return {d.clause_id: d for d in snap.docs}
 
     def search(self, query: str, top_k: int | None = None) -> list[RankedDoc]:
-        if not self._docs or self._bm25 is None or not str(query or "").strip():
+        snap = self._snapshot
+        if not snap.docs or snap.bm25 is None or not str(query or "").strip():
             return []
 
         k_final = top_k or self.top_k_final
 
         # 1. BGE 语义向量召回（余弦相似度）
         q_vec = self.embedder.embed_query(query)
-        vec_scores = self._vectors @ q_vec
+        vec_scores = snap.vectors @ q_vec
         vec_order = np.argsort(-vec_scores)[: self.top_k_recall]
 
         # 2. BM25 稀疏召回
-        bm25_scores = np.asarray(self._bm25.get_scores(tokenize_zh(query)), dtype=np.float32)
+        bm25_scores = np.asarray(snap.bm25.get_scores(tokenize_zh(query)), dtype=np.float32)
         bm25_order = np.argsort(-bm25_scores)[: self.top_k_recall]
 
         # 3. RRF 倒数排名融合
@@ -155,14 +203,14 @@ class HybridPolicyRetriever:
         sorted_idx = sorted(rrf_scores.keys(), key=lambda i: rrf_scores[i], reverse=True)[: self.top_k_recall]
         candidates = [
             CandidateDoc(
-                clause_id=self._docs[i].clause_id,
-                title=self._docs[i].title,
-                content=self._docs[i].content,
+                clause_id=snap.docs[i].clause_id,
+                title=snap.docs[i].title,
+                content=snap.docs[i].content,
                 recall_score=rrf_scores[i],
             )
             for i in sorted_idx
         ]
 
-        # 4. BGE Reranker 精排
+        # 4. BGE Reranker 精排 + 相关性阈值过滤
         ranked = self.reranker.rerank(query, candidates, top_k=k_final)
         return [doc for doc in ranked if doc.score >= self.min_score]

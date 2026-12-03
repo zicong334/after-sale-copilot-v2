@@ -8,7 +8,7 @@ import datetime as dt
 import uuid
 from typing import Any
 
-from sqlalchemy import DateTime, Float, Integer, String, Text
+from sqlalchemy import DateTime, Float, Index, Integer, String, Text, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -50,9 +50,18 @@ class Order(Base):
 
 
 class AfterSaleTicket(Base):
-    """售后工单与审核建议表：完整承接售后状态流转（赔付必经人工审核）。"""
+    """售后工单与审核建议表：完整承接售后状态流转（赔付必经人工审核，库级约束单订单至多一条活跃售后单）。"""
 
     __tablename__ = "after_sale_tickets"
+    __table_args__ = (
+        Index(
+            "uq_after_sale_tickets_active_order",
+            "order_id",
+            unique=True,
+            sqlite_where=text("status NOT IN ('CANCELLED', 'REJECTED', 'REJECTED_BY_POLICY')"),
+            postgresql_where=text("status NOT IN ('CANCELLED', 'REJECTED', 'REJECTED_BY_POLICY')"),
+        ),
+    )
 
     ticket_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("AS"))
     order_id: Mapped[str] = mapped_column(String(64), index=True)

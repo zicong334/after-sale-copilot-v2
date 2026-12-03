@@ -1,9 +1,17 @@
 """BGE 混合检索 + Reranker + Redis 向量语义缓存测试。"""
 from __future__ import annotations
 
-from app.rag.embedder import build_embedder
-from app.rag.hybrid_retriever import HybridPolicyRetriever, parse_policy_markdown
-from app.rag.reranker import build_reranker
+from app.db import build_engine, build_session_factory, init_db
+from app.models import PolicyChunk
+from app.rag.embedder import DeterministicTestEmbedder, OpenAICompatibleBGEEmbedder, build_embedder
+from app.rag.hybrid_retriever import HybridPolicyRetriever, PolicyDoc, parse_policy_markdown
+from app.rag.reranker import (
+    CandidateDoc,
+    LocalHeuristicReranker,
+    OpenAICompatibleBGEReranker,
+    RankedDoc,
+    build_reranker,
+)
 from app.rag.semantic_cache import RedisSemanticCache
 from app.rule_engine import AfterSaleRuleEngine
 from app.settings import PROJECT_ROOT, load_settings
@@ -73,3 +81,77 @@ def test_semantic_cache_hits_and_blocks_pii_and_cross_tenant():
         reply="您的订单 ORD-9988 运费由买家承担",
         citations=[],
     ) is False
+
+
+def test_hybrid_retriever_atomic_reload_cleans_stale_db_and_wires_threshold():
+    cfg = load_settings(env="test")
+    engine = build_engine(cfg)
+    init_db(engine)
+    factory = build_session_factory(engine)
+
+    doc1 = PolicyDoc(
+        clause_id="TEST-01",
+        title="退货时效",
+        content="签收 7 天内支持无理由退货。",
+    )
+    doc2 = PolicyDoc(
+        clause_id="TEST-02",
+        title="已下线活动规则",
+        content="双十一历史满减活动规则。",
+    )
+
+    retriever = HybridPolicyRetriever(embedder=build_embedder(cfg), reranker=build_reranker(cfg))
+    with factory() as s:
+        assert retriever.index_docs([doc1, doc2], session=s) == 2
+        assert {r.clause_id for r in s.query(PolicyChunk).all()} == {"TEST-01", "TEST-02"}
+
+        # 热更新移除 TEST-02 后，内存快照与数据库 PolicyChunk 均须同步删除失效条款
+        assert retriever.index_docs([doc1], session=s) == 1
+        assert {r.clause_id for r in s.query(PolicyChunk).all()} == {"TEST-01"}
+        assert set(retriever.docs_map().keys()) == {"TEST-01"}
+
+    # 真 Reranker（非 LocalHeuristicReranker）场景下，similarity_threshold 必须真实生效过滤低分条款
+    class _StubRealReranker:
+        model_name = "BAAI/bge-reranker-v2-m3"
+
+        def rerank(self, query: str, docs: list[CandidateDoc], top_k: int = 3) -> list[RankedDoc]:
+            scored: list[RankedDoc] = []
+            for doc in docs:
+                score = 0.62 if "无理由退货" in doc.content else 0.20
+                scored.append(
+                    RankedDoc(
+                        clause_id=doc.clause_id,
+                        title=doc.title,
+                        content=doc.content,
+                        score=score,
+                    )
+                )
+            scored.sort(key=lambda item: item.score, reverse=True)
+            return scored[:top_k]
+
+    real_thresh_retriever = HybridPolicyRetriever(
+        embedder=build_embedder(cfg),
+        reranker=_StubRealReranker(),
+        similarity_threshold=0.35,
+    )
+    real_thresh_retriever.index_docs([doc1, doc2])
+    hits = real_thresh_retriever.search("退货")
+    assert [h.clause_id for h in hits] == ["TEST-01"]
+
+
+def test_keyless_local_bge_server_supported(monkeypatch):
+    # 本地 Ollama / vLLM / Xinference 无鉴权模式：只要配了 Base URL，即使不配 API Key 也启用真实客户端
+    monkeypatch.setenv("DEV_EMBEDDING_BASE_URL", "http://127.0.0.1:8081/v1")
+    monkeypatch.setenv("DEV_RERANK_BASE_URL", "http://127.0.0.1:8082/v1")
+    monkeypatch.delenv("DEV_EMBEDDING_API_KEY", raising=False)
+    monkeypatch.delenv("DEV_RERANK_API_KEY", raising=False)
+    cfg_real = load_settings(env="dev")
+    assert isinstance(build_embedder(cfg_real), OpenAICompatibleBGEEmbedder)
+    assert isinstance(build_reranker(cfg_real), OpenAICompatibleBGEReranker)
+
+    # 未配 Base URL 时优雅回退本地 stub，避免本地开发启动即连外网失败
+    monkeypatch.delenv("DEV_EMBEDDING_BASE_URL", raising=False)
+    monkeypatch.delenv("DEV_RERANK_BASE_URL", raising=False)
+    cfg_stub = load_settings(env="dev")
+    assert isinstance(build_embedder(cfg_stub), DeterministicTestEmbedder)
+    assert isinstance(build_reranker(cfg_stub), LocalHeuristicReranker)

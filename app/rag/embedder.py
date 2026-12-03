@@ -116,8 +116,14 @@ class DeterministicTestEmbedder:
 
 
 def build_embedder(settings: AppSettings) -> Embedder:
-    """按当前环境配置构建 BGE Embedder（在线服务需配置 URL 与 API Key，未配 Key 时优雅回退本地模式）。"""
-    if settings.embedding_provider == "openai_compatible" and settings.embedding_base_url and settings.embedding_api_key:
+    """按当前环境配置构建 BGE Embedder。
+
+    支持：
+    - 显式配置了 embedding_base_url 时启用 OpenAI 兼容服务（兼容云端带 Key 服务及本地无鉴权 Ollama/vLLM/Xinference）；
+    - embedding_provider == sentence_transformers 时本地加载开源权重；
+    - 未配置服务地址时优雅回退本地测试替身（--strict-real 模式会拦截 stub）。
+    """
+    if settings.embedding_provider == "openai_compatible" and settings.embedding_base_url:
         return OpenAICompatibleBGEEmbedder(
             model_name=settings.embedding_model,
             base_url=settings.embedding_base_url,

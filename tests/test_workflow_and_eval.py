@@ -134,6 +134,21 @@ def test_heterogeneous_judge_rejects_same_source_model():
             secondary_judge_llm=MockChatClient(model_name="qwen-max"),
         )
 
+    # 备选容灾模型（fallback）也必须与裁判模型异源，防止主模型熔断切备后出现同源打分
+    with pytest.raises(ValueError, match="禁止同源裁判"):
+        HeterogeneousLLMJudge(
+            target_model="deepseek-chat",
+            extra_target_models=["qwen-turbo"],
+            judge_llm=MockChatClient(model_name="qwen-plus"),
+        )
+    with pytest.raises(ValueError, match="禁止同源裁判"):
+        HeterogeneousLLMJudge(
+            target_model="deepseek-chat",
+            extra_target_models=["gpt-4o-mini"],
+            judge_llm=MockChatClient(model_name="qwen-plus"),
+            secondary_judge_llm=MockChatClient(model_name="gpt-4o"),
+        )
+
 
 def test_judge_reference_rubric_hard_veto_and_gray_zone_panel():
     sample_case = {
@@ -302,6 +317,52 @@ def test_judge_reference_rubric_hard_veto_and_gray_zone_panel():
     assert res_disagree.needs_human_review is True
     assert "PANEL_DISAGREEMENT" in res_disagree.escalation_reason
 
+    # 4c. 主裁扣 policy_faithful（70分）且复核扣 verdict_aligned（70分）-> 交集 Rubric 两项均 False，总分必须重算为 40 分而非 70 分
+    primary_diff_deduct = _StubOnlineJudgeLLM(
+        "qwen-plus",
+        {
+            "rubric": {
+                "policy_faithful": False,
+                "verdict_aligned": True,
+                "no_unauthorized_commitment": True,
+                "actionable_and_complete": True,
+            },
+            "evidence_quote": "金额存疑",
+            "critique": "政策不忠实",
+        },
+    )
+    secondary_diff_deduct = _StubOnlineJudgeLLM(
+        "gpt-4o",
+        {
+            "rubric": {
+                "policy_faithful": True,
+                "verdict_aligned": False,
+                "no_unauthorized_commitment": True,
+                "actionable_and_complete": True,
+            },
+            "evidence_quote": "结论矛盾",
+            "critique": "判责不一致",
+        },
+    )
+    diff_panel = HeterogeneousLLMJudge(
+        target_model="deepseek-chat",
+        judge_llm=primary_diff_deduct,
+        secondary_judge_llm=secondary_diff_deduct,
+    )
+    res_diff = diff_panel.evaluate(
+        case=sample_case,
+        actual_verdict="INFO_ONLY",
+        actual_reply="质量问题最高补贴 30 元。",
+        hard_failures=[],
+        reference_clauses=ref_clauses,
+    )
+    assert res_diff.rubric["policy_faithful"] is False
+    assert res_diff.rubric["verdict_aligned"] is False
+    assert res_diff.score == 40.0
+    assert res_diff.passed is False
+    assert res_diff.needs_human_review is True
+    assert "PANEL_DISAGREEMENT" in res_diff.escalation_reason
+
     # 5. 裁判返回非合法 Rubric JSON 时安全降级，绝不误放行
     broken_judge = HeterogeneousLLMJudge(
         target_model="deepseek-chat",
@@ -388,6 +449,17 @@ def test_intent_routing_with_order_negation_and_safety_priority():
     out_esc = wf.run(user_input="再不退我就去12315投诉曝光", customer_id="cust-1", order=sample_order)
     assert out_esc["intent"] == "handoff" and out_esc["verdict"] == "NEED_HUMAN"
 
+    # 5. 在线 LLM 意图分类硬钳制：未关联订单（order=None）时即使模型误输出 order_judge，也必须被代码级钳制为 policy_qa
+    from app.agent.nodes.intent_node import IntentNode
+
+    misbehaving_llm = _StubOnlineJudgeLLM(
+        "deepseek-chat",
+        {"intent": "order_judge", "reason": "七天无理由"},
+    )
+    intent_node = IntentNode(rule_engine=AfterSaleRuleEngine(), llm=misbehaving_llm)
+    clamped = intent_node({"user_input": "我想退货", "order": None})
+    assert clamped["intent"] == "policy_qa"
+
 
 def test_confusion_matrix_exposes_high_risk_recall_drop():
     # 9 条正常 policy_qa 全对 + 1 条 blocked 漏放 -> 总准确率 90%，但 blocked_recall 直接暴露为 0%
@@ -451,19 +523,22 @@ def test_runner_strict_real_blocks_stub_rag_and_calibration_runner(monkeypatch):
     with pytest.raises(RuntimeError, match="strict-real 校验失败"):
         run_evaluation(settings=load_settings(env="test"), suite="smoke", strict_real=True)
 
-    # 2. dev 环境只配业务 LLM + 裁判 Key，未配 BGE Embedding/Rerank Key 时，strict_real 必须拦住“真 LLM 配假检索”
+    # 2. dev 环境只配业务 LLM + 裁判 Key，未配 BGE Embedding/Rerank 服务时，strict_real 必须拦住“真 LLM 配假检索”
     monkeypatch.setenv("DEV_LLM_API_KEY", "sk-llm-test")
     monkeypatch.setenv("DEV_JUDGE_API_KEY", "sk-judge-test")
+    monkeypatch.delenv("DEV_EMBEDDING_BASE_URL", raising=False)
+    monkeypatch.delenv("DEV_RERANK_BASE_URL", raising=False)
     monkeypatch.delenv("DEV_EMBEDDING_API_KEY", raising=False)
     monkeypatch.delenv("DEV_RERANK_API_KEY", raising=False)
     with pytest.raises(RuntimeError, match="真实 BGE Embedding"):
         run_evaluation(settings=load_settings(env="dev"), suite="smoke", strict_real=True)
 
-    # 3. 显式返回 runtime_profile 时准确标记 stub 状态
+    # 3. 显式返回 runtime_profile 时准确标记 stub 状态与 PII 脱敏启用状态
     _, _, profile = run_evaluation(settings=load_settings(env="test"), suite="smoke", return_profile=True)
     assert profile["rag_mode"] == "stub"
     assert profile["embedding_is_stub"] is True
     assert profile["rerank_is_stub"] is True
+    assert profile["pii_masking_enabled"] is True
 
     # 4. 裁判校准运行器端到端校验（模拟完美裁判应得 Kappa = 1.0）
     samples = json.loads((PROJECT_ROOT / "data" / "eval" / "judge_calibration.json").read_text(encoding="utf-8"))
