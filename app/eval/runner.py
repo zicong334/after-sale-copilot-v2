@@ -1,16 +1,30 @@
-"""一键离线/在线自动化评测脚本：python -m app.eval.runner [--suite smoke|regression|all] [--category ...] [--save-report ...]。"""
+"""一键离线/在线自动化评测与裁判校准脚本。
+
+用法：
+- 离线冒烟：APP_ENV=test python -m app.eval.runner --suite smoke
+- 离线全量：APP_ENV=test python -m app.eval.runner --suite all
+- 严格真实模型基准（禁任何 mock/stub 混跑）：APP_ENV=dev python -m app.eval.runner --suite all --strict-real
+- 裁判人工对齐校准（12 条金标计算 Cohen's Kappa）：APP_ENV=dev python -m app.eval.runner --calibrate
+"""
 from __future__ import annotations
 
 import argparse
 from dataclasses import asdict
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
 from app.agent.workflow import AfterSaleWorkflow
 from app.eval.judge import HeterogeneousLLMJudge
-from app.eval.metrics import CaseEvalResult, NorthStarMetrics, compute_north_star_metrics
+from app.eval.metrics import (
+    CaseEvalResult,
+    JudgeAlignmentReport,
+    NorthStarMetrics,
+    compute_judge_alignment,
+    compute_north_star_metrics,
+)
 from app.llm.client import (
     ChatLLM,
     build_fallback_llm,
@@ -19,11 +33,65 @@ from app.llm.client import (
     build_target_llm,
 )
 from app.llm.router import FailoverChatLLM
-from app.rag.embedder import build_embedder
+from app.rag.embedder import DeterministicTestEmbedder, Embedder, build_embedder
 from app.rag.hybrid_retriever import HybridPolicyRetriever, parse_policy_markdown
-from app.rag.reranker import build_reranker
+from app.rag.reranker import LocalHeuristicReranker, Reranker, build_reranker
 from app.rule_engine import AfterSaleRuleEngine
 from app.settings import PROJECT_ROOT, AppSettings, load_settings
+
+
+def build_runtime_profile(
+    *,
+    cfg: AppSettings,
+    target_llm: ChatLLM,
+    fallback_llm: ChatLLM | None,
+    judge_llm: ChatLLM,
+    secondary_judge_llm: ChatLLM | None,
+    embedder: Embedder,
+    reranker: Reranker,
+) -> dict[str, Any]:
+    """显式记录本次评测实际使用的模型与检索模式，杜绝真 LLM 静默混跑假检索。"""
+    embedding_is_stub = isinstance(embedder, DeterministicTestEmbedder)
+    rerank_is_stub = isinstance(reranker, LocalHeuristicReranker)
+    warnings: list[str] = []
+    if (not target_llm.is_mock) and (embedding_is_stub or rerank_is_stub):
+        warnings.append(
+            "REAL_LLM_WITH_STUB_RAG: 当前业务模型为真实在线模型，但向量/精排仍处于本地 test-stub 回退模式，"
+            "召回率与延迟不可作为完整真实 BGE RAG 基准对外汇报。"
+        )
+    return {
+        "env": cfg.env,
+        "target_model": target_llm.model_name,
+        "target_is_mock": target_llm.is_mock,
+        "fallback_model": fallback_llm.model_name if fallback_llm is not None else None,
+        "judge_model": judge_llm.model_name,
+        "judge_is_mock": judge_llm.is_mock,
+        "secondary_judge_model": secondary_judge_llm.model_name if secondary_judge_llm is not None else None,
+        "embedding_model": embedder.model_name,
+        "embedding_is_stub": embedding_is_stub,
+        "rerank_model": reranker.model_name,
+        "rerank_is_stub": rerank_is_stub,
+        "rag_mode": "stub" if (embedding_is_stub or rerank_is_stub) else "real",
+        "warnings": warnings,
+    }
+
+
+def _assert_strict_real(profile: dict[str, Any], *, allow_stub_rag: bool) -> None:
+    missing: list[str] = []
+    if profile["target_is_mock"]:
+        missing.append("业务主模型(LLM API Key)")
+    if profile["judge_is_mock"]:
+        missing.append("异源裁判模型(Judge API Key)")
+    if not allow_stub_rag:
+        if profile["embedding_is_stub"]:
+            missing.append("真实 BGE Embedding 服务(Embedding API Key 或 sentence_transformers)")
+        if profile["rerank_is_stub"]:
+            missing.append("真实 BGE Reranker 服务(Rerank API Key)")
+    if missing:
+        raise RuntimeError(
+            "strict-real 校验失败：检测到以下组件仍处于 mock/stub 模式，禁止产出真模型基准报告："
+            + "、".join(missing)
+        )
 
 
 def _collect_reference_clauses(
@@ -57,7 +125,10 @@ def run_evaluation(
     suite: str = "all",
     category: str | None = None,
     secondary_judge_llm: ChatLLM | None = None,
-) -> tuple[NorthStarMetrics, list[CaseEvalResult]]:
+    strict_real: bool = False,
+    allow_stub_rag: bool = False,
+    return_profile: bool = False,
+) -> Any:
     cfg = settings or load_settings()
     rule_engine = AfterSaleRuleEngine()
     embedder = build_embedder(cfg)
@@ -83,6 +154,19 @@ def run_evaluation(
     resolved_secondary = (
         secondary_judge_llm if secondary_judge_llm is not None else build_secondary_judge_llm(cfg)
     )
+
+    profile = build_runtime_profile(
+        cfg=cfg,
+        target_llm=target_llm,
+        fallback_llm=fallback_llm,
+        judge_llm=judge_llm,
+        secondary_judge_llm=resolved_secondary,
+        embedder=embedder,
+        reranker=reranker,
+    )
+    if strict_real:
+        _assert_strict_real(profile, allow_stub_rag=allow_stub_rag)
+
     workflow = AfterSaleWorkflow(rule_engine=rule_engine, retriever=retriever, llm=target_llm)
     judge = HeterogeneousLLMJudge(
         target_model=target_llm.model_name,
@@ -179,11 +263,79 @@ def run_evaluation(
             )
         )
 
-    return compute_north_star_metrics(results), results
+    metrics = compute_north_star_metrics(results)
+    if return_profile:
+        return metrics, results, profile
+    return metrics, results
+
+
+def run_judge_calibration(
+    *,
+    settings: AppSettings | None = None,
+    calibration_path: Path | None = None,
+    judge_llm: ChatLLM | None = None,
+    secondary_judge_llm: ChatLLM | None = None,
+    strict_real: bool = False,
+) -> tuple[JudgeAlignmentReport, list[dict[str, Any]]]:
+    """用人工标注校准样集（judge_calibration.json）检验裁判模型本身的一致率与 Cohen's Kappa。"""
+    cfg = settings or load_settings()
+    target_llm = build_target_llm(cfg)
+    active_judge = judge_llm or build_judge_llm(cfg)
+    active_secondary = secondary_judge_llm if secondary_judge_llm is not None else build_secondary_judge_llm(cfg)
+    if strict_real and active_judge.is_mock:
+        raise RuntimeError("strict-real 校准失败：异源裁判模型仍为 mock，请配置真实 Judge API Key。")
+
+    docs_map = {d.clause_id: d for d in parse_policy_markdown(PROJECT_ROOT / "data" / "policies")}
+    judge = HeterogeneousLLMJudge(
+        target_model=target_llm.model_name,
+        judge_llm=active_judge,
+        secondary_judge_llm=active_secondary,
+    )
+
+    cal_file = calibration_path or (PROJECT_ROOT / "data" / "eval" / "judge_calibration.json")
+    samples: list[dict[str, Any]] = json.loads(cal_file.read_text(encoding="utf-8"))
+
+    judge_decisions: list[bool] = []
+    human_labels: list[bool] = []
+    details: list[dict[str, Any]] = []
+    for item in samples:
+        refs = [
+            {"clause_id": docs_map[cid].clause_id, "title": docs_map[cid].title, "content": docs_map[cid].content}
+            for cid in (item.get("reference_clause_ids") or [])
+            if cid in docs_map
+        ]
+        res = judge.evaluate(
+            case={
+                "user_input": item["user_input"],
+                "expected_intent": item.get("expected_intent", ""),
+                "expected_verdict": item["expected_verdict"],
+            },
+            actual_verdict=item["actual_verdict"],
+            actual_reply=item["actual_reply"],
+            hard_failures=[],
+            reference_clauses=refs,
+        )
+        human_ok = bool(item["human_passed"])
+        judge_decisions.append(res.passed)
+        human_labels.append(human_ok)
+        details.append(
+            {
+                "sample_id": item["sample_id"],
+                "defect_type": item.get("defect_type", ""),
+                "human_passed": human_ok,
+                "judge_passed": res.passed,
+                "judge_score": res.score,
+                "rubric": res.rubric,
+                "needs_human_review": res.needs_human_review,
+                "critique": res.critique,
+            }
+        )
+
+    return compute_judge_alignment(judge_decisions, human_labels), details
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="售后 Copilot v2 分层自动化评测运行器")
+    parser = argparse.ArgumentParser(description="售后 Copilot v2 分层自动化评测与裁判校准运行器")
     parser.add_argument(
         "--suite",
         choices=("smoke", "regression", "all"),
@@ -205,24 +357,55 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--save-report",
         type=Path,
         default=None,
-        help="将完整指标与逐条结果导出为 JSON 报告",
+        help="将完整指标、runtime_profile 与逐条结果导出为 JSON 报告",
+    )
+    parser.add_argument(
+        "--strict-real",
+        action="store_true",
+        help="严格真模型模式：要求业务 LLM、异源裁判、BGE Embedding 与 Reranker 全部非 mock/stub，否则立即报错退出",
+    )
+    parser.add_argument(
+        "--allow-stub-rag",
+        action="store_true",
+        help="与 --strict-real 配合使用：允许仅对真实业务 LLM + 真实裁判跑分（报告会显式标注 rag_mode=stub）",
+    )
+    parser.add_argument(
+        "--calibrate",
+        action="store_true",
+        help="运行 judge_calibration.json 12 条人工金标对齐校准，输出一致率与 Cohen's Kappa",
     )
     return parser
 
 
 if __name__ == "__main__":
     args = _build_arg_parser().parse_args()
-    metrics, details = run_evaluation(
+    if args.calibrate:
+        report, cal_details = run_judge_calibration(strict_real=args.strict_real)
+        out_payload = {"judge_alignment": report.to_dict(), "details": cal_details}
+        print(json.dumps(out_payload, ensure_ascii=False, indent=2))
+        if args.save_report is not None:
+            args.save_report.parent.mkdir(parents=True, exist_ok=True)
+            args.save_report.write_text(json.dumps(out_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        raise SystemExit(0)
+
+    metrics, details, profile = run_evaluation(
         cases_path=args.cases,
         suite=args.suite,
         category=args.category,
+        strict_real=args.strict_real,
+        allow_stub_rag=args.allow_stub_rag,
+        return_profile=True,
     )
     payload = {
         "suite": args.suite,
         "category": args.category,
+        "runtime_profile": profile,
         "north_star_metrics": metrics.to_dict(),
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+    for warn in profile.get("warnings") or []:
+        print(f"[WARN] {warn}", file=sys.stderr)
 
     if args.save_report is not None:
         args.save_report.parent.mkdir(parents=True, exist_ok=True)

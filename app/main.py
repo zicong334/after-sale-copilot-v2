@@ -119,7 +119,8 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     metrics_lock = threading.Lock()
     metrics_state: dict[str, Any] = {
         "requests_total": 0,
-        "errors_total": 0,
+        "errors_5xx_total": 0,
+        "errors_4xx_total": 0,
         "cache_hits_total": 0,
         "latencies_ms": deque(maxlen=1000),
     }
@@ -179,10 +180,12 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         try:
             response = await call_next(request)
         except Exception:
-            _inc_counter("errors_total")
+            _inc_counter("errors_5xx_total")
             raise
-        if response.status_code >= 400:
-            _inc_counter("errors_total")
+        if response.status_code >= 500:
+            _inc_counter("errors_5xx_total")
+        elif response.status_code >= 400:
+            _inc_counter("errors_4xx_total")
         return response
 
     # 演示辅助接口：签发本地演示 JWT（严格仅限 dev / test，uat 与 prod 一律禁用）
@@ -494,13 +497,16 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         with metrics_lock:
             lats = sorted(metrics_state["latencies_ms"])
             req_total = metrics_state["requests_total"]
-            err_total = metrics_state["errors_total"]
+            err_5xx = metrics_state["errors_5xx_total"]
+            err_4xx = metrics_state["errors_4xx_total"]
             hit_total = metrics_state["cache_hits_total"]
         p95 = lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else 0.0
         body = "\n".join(
             [
                 f"aftersale_requests_total {req_total}",
-                f"aftersale_http_errors_total {err_total}",
+                f"aftersale_http_errors_total {err_5xx}",
+                f"aftersale_http_5xx_errors_total {err_5xx}",
+                f"aftersale_http_4xx_errors_total {err_4xx}",
                 f"aftersale_cache_hits_total {hit_total}",
                 f"aftersale_agent_latency_p95_ms {p95:.2f}",
             ]

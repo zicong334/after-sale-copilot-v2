@@ -256,11 +256,32 @@ def test_audit_log_masks_pii_and_metrics_track_errors_and_cache_latency():
     assert r_esc.json()["cache_hit"] is False
     assert r_esc.json()["intent"] == "handoff"
 
-    # 3. 触发 404 错误后，/metrics 的 aftersale_http_errors_total 必须真实递增
+    # 3. 触发 404（正常客户端/业务拒绝）只计 4xx，不污染 5xx 服务端告警；真实业务接口 500 才计入 5xx 告警指标
     assert client.post("/api/v2/auth/demo-token", json={"account_id": "not-exist"}).status_code == 404
+
+    orig_run = app.state.workflow.run
+
+    def _boom_run(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("simulated-500")
+
+    app.state.workflow.run = _boom_run  # type: ignore[method-assign]
+    try:
+        client_no_raise = TestClient(app, raise_server_exceptions=False)
+        assert (
+            client_no_raise.post(
+                "/api/v2/after-sales/consult",
+                json={"customer_id": "buyer-1", "query": "触发一个未命中缓存的服务端异常查询"},
+            ).status_code
+            == 500
+        )
+    finally:
+        app.state.workflow.run = orig_run  # type: ignore[method-assign]
+
     metrics_text = client.get("/metrics").text
     metrics_map = dict(line.split() for line in metrics_text.strip().splitlines())
-    assert int(metrics_map["aftersale_http_errors_total"]) >= 1
+    assert int(metrics_map["aftersale_http_4xx_errors_total"]) >= 1
+    assert int(metrics_map["aftersale_http_5xx_errors_total"]) == 1
+    assert int(metrics_map["aftersale_http_errors_total"]) == 1
     assert int(metrics_map["aftersale_cache_hits_total"]) == 1
     assert float(metrics_map["aftersale_agent_latency_p95_ms"]) > 0.0
 
@@ -302,14 +323,53 @@ def test_circuit_breaker_single_probe_backoff_failover_and_degraded_template(mon
     assert breaker.current_recovery_timeout == 60.0
     assert len(breaker.transitions) <= 3
 
-    # 3. 401 鉴权错误不计入熔断直接上抛
+    # 3. 401 鉴权错误不计入熔断直接上抛；且在 HALF_OPEN 单探针阶段遇到 401 必须释放探针锁，绝不永久死锁
     req = httpx.Request("POST", "https://api.example.com/v1/chat/completions")
     resp_401 = httpx.Response(401, request=req)
-    auth_bad = _FailingChatLLM("deepseek-chat", httpx.HTTPStatusError("401", request=req, response=resp_401))
-    router_401 = FailoverChatLLM(primary=auth_bad, fallback=_EchoChatLLM("qwen-turbo"))
+    half_open_clock = [0.0]
+    ho_breaker = CircuitBreaker(
+        name="primary",
+        failure_threshold=1,
+        recovery_timeout=10.0,
+        clock=lambda: half_open_clock[0],
+    )
+
+    class _SequenceChatLLM:
+        def __init__(self) -> None:
+            self.model_name = "deepseek-chat"
+            self.is_mock = False
+            self.step = 0
+
+        def chat_text(self, *, system_prompt: str, user_prompt: str, temperature: float = 0.2) -> str:
+            self.step += 1
+            if self.step == 1:
+                raise httpx.ReadTimeout("initial-timeout")
+            if self.step == 2:
+                raise httpx.HTTPStatusError("401", request=req, response=resp_401)
+            return "recovered-ok"
+
+        def chat_json(self, *, system_prompt: str, user_prompt: str, temperature: float = 0.1) -> dict[str, Any]:
+            return {"ok": True}
+
+    seq_primary = _SequenceChatLLM()
+    router_ho = FailoverChatLLM(
+        primary=seq_primary,
+        fallback=_EchoChatLLM("qwen-turbo"),
+        primary_breaker=ho_breaker,
+    )
+    # 第 1 次超时 -> primary 开路，走 fallback
+    assert "step1" in router_ho.chat_text(system_prompt="s", user_prompt="step1")
+    assert ho_breaker.state == CircuitBreaker.OPEN
+
+    # 冷却满 10s -> HALF_OPEN 放行探针，探针遇到 401 直接上抛且必须释放 _probe_in_flight
+    half_open_clock[0] = 11.0
     with pytest.raises(httpx.HTTPStatusError):
-        router_401.chat_text(system_prompt="s", user_prompt="hi")
-    assert router_401.primary_breaker.failure_count == 0
+        router_ho.chat_text(system_prompt="s", user_prompt="step2")
+    assert ho_breaker.state == CircuitBreaker.HALF_OPEN
+
+    # 第 3 次请求不能被锁死，应顺利放行探针并恢复 CLOSED
+    assert router_ho.chat_text(system_prompt="s", user_prompt="step3") == "recovered-ok"
+    assert ho_breaker.state == CircuitBreaker.CLOSED
 
     # 4. 主备双挂触发 LLMDegradedError -> JudgeNode 回退确定性规则话术，绝不原样吐 Prompt
     both_down = FailoverChatLLM(
@@ -356,6 +416,33 @@ def test_verify_node_fixes_verdict_contradictions_and_parse_json_fences():
     assert res_inelig["verify_passed"] is False
     assert "INELIGIBLE_VERDICT_CONFLICT_FIXED" in res_inelig["verify_fixes"]
     assert "暂不支持自助办理退换" in res_inelig["verified_reply"]
+
+    # INELIGIBLE 正常自然语言否定/条件表述 -> 绝不误杀覆写
+    for safe_reply in (
+        "您的订单已签收 10 天，未符合七天无理由退货条件，原则上不予受理。",
+        "按政策仅在签收 7 天内才符合退货条件，您已超期无法自助办理。",
+        "当前不支持无理由退货；如您符合质量问题退货条件，可联系人工客服复核。",
+    ):
+        res_safe = verify(
+            {
+                "verdict": "INELIGIBLE",
+                "verdict_reason": "超期",
+                "draft_reply": safe_reply,
+                "retrieved_docs": [],
+            }
+        )
+        assert res_safe["verify_passed"] is True, f"误杀正常回复: {safe_reply}"
+        assert res_safe["verified_reply"] == safe_reply
+
+    # JudgeNode 无订单兜底：绝不输出 "订单 None"
+    from app.agent.nodes.judge_node import JudgeNode
+    from app.llm.client import MockChatClient
+
+    judge_node = JudgeNode(rule_engine=AfterSaleRuleEngine(), llm=MockChatClient("stub"))
+    no_order_out = judge_node({"intent": "order_judge", "order": None, "retrieved_docs": []})
+    assert no_order_out["verdict"] == "NEED_HUMAN"
+    assert "None" not in no_order_out["draft_reply"]
+    assert "人工" in no_order_out["draft_reply"]
 
     # NEED_HUMAN 缺少人工提示 -> 自动补齐
     res_human = verify(

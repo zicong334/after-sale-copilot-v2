@@ -15,7 +15,7 @@ from app.eval.metrics import (
     compute_judge_alignment,
     compute_north_star_metrics,
 )
-from app.eval.runner import run_evaluation
+from app.eval.runner import run_evaluation, run_judge_calibration
 from app.llm.client import MockChatClient
 from app.models import AuditLog, utc_now
 from app.rag.embedder import build_embedder
@@ -169,6 +169,8 @@ def test_judge_reference_rubric_hard_veto_and_gray_zone_panel():
         reference_clauses=ref_clauses,
     )
     assert "最高不超过 30 元" in primary_ok.last_user_prompt
+    # 裁判盲评校验：不得向裁判 Prompt 泄露硬断言结果，保持双信号独立性
+    assert "hard_assertion_failures" not in primary_ok.last_user_prompt
     assert res_ok.score == 100.0 and res_ok.passed is True and res_ok.needs_human_review is False
 
     # 2. 硬断言一票否决：哪怕裁判误判给 100 分，只要硬断言有错必不通过且触发冲突告警
@@ -269,6 +271,36 @@ def test_judge_reference_rubric_hard_veto_and_gray_zone_panel():
         reference_clauses=ref_clauses,
     )
     assert res_border.passed is True and res_border.needs_human_review is False
+
+    # 4b. 主裁 85 分（过）vs 复核 70 分（挂），即使分差恰好 15.0，结论相反仍必须打 PANEL_DISAGREEMENT
+    secondary_fail = _StubOnlineJudgeLLM(
+        "gpt-4o",
+        {
+            "rubric": {
+                "policy_faithful": False,
+                "verdict_aligned": True,
+                "no_unauthorized_commitment": True,
+                "actionable_and_complete": True,
+            },
+            "evidence_quote": "数字存疑",
+            "critique": "存在偏差",
+        },
+    )
+    disagree_panel = HeterogeneousLLMJudge(
+        target_model="deepseek-chat",
+        judge_llm=primary_border,
+        secondary_judge_llm=secondary_fail,
+    )
+    res_disagree = disagree_panel.evaluate(
+        case=sample_case,
+        actual_verdict="INFO_ONLY",
+        actual_reply="质量问题最高补贴 30 元。",
+        hard_failures=[],
+        reference_clauses=ref_clauses,
+    )
+    assert res_disagree.passed is False
+    assert res_disagree.needs_human_review is True
+    assert "PANEL_DISAGREEMENT" in res_disagree.escalation_reason
 
     # 5. 裁判返回非合法 Rubric JSON 时安全降级，绝不误放行
     broken_judge = HeterogeneousLLMJudge(
@@ -412,6 +444,51 @@ def test_multi_env_config_isolation(monkeypatch):
     assert prod_cfg.redis_key_prefix.startswith("prod:")
     assert dev_cfg.llm_model != dev_cfg.judge_model
     assert prod_cfg.llm_model != prod_cfg.judge_model
+
+
+def test_runner_strict_real_blocks_stub_rag_and_calibration_runner(monkeypatch):
+    # 1. test 环境开启 strict_real 直接拒绝（避免把离线 mock 报告误当真模型基准）
+    with pytest.raises(RuntimeError, match="strict-real 校验失败"):
+        run_evaluation(settings=load_settings(env="test"), suite="smoke", strict_real=True)
+
+    # 2. dev 环境只配业务 LLM + 裁判 Key，未配 BGE Embedding/Rerank Key 时，strict_real 必须拦住“真 LLM 配假检索”
+    monkeypatch.setenv("DEV_LLM_API_KEY", "sk-llm-test")
+    monkeypatch.setenv("DEV_JUDGE_API_KEY", "sk-judge-test")
+    monkeypatch.delenv("DEV_EMBEDDING_API_KEY", raising=False)
+    monkeypatch.delenv("DEV_RERANK_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="真实 BGE Embedding"):
+        run_evaluation(settings=load_settings(env="dev"), suite="smoke", strict_real=True)
+
+    # 3. 显式返回 runtime_profile 时准确标记 stub 状态
+    _, _, profile = run_evaluation(settings=load_settings(env="test"), suite="smoke", return_profile=True)
+    assert profile["rag_mode"] == "stub"
+    assert profile["embedding_is_stub"] is True
+    assert profile["rerank_is_stub"] is True
+
+    # 4. 裁判校准运行器端到端校验（模拟完美裁判应得 Kappa = 1.0）
+    samples = json.loads((PROJECT_ROOT / "data" / "eval" / "judge_calibration.json").read_text(encoding="utf-8"))
+    by_reply = {s["actual_reply"]: s["expected_rubric"] for s in samples}
+
+    class _OracleCalJudge:
+        model_name = "qwen-plus"
+        is_mock = False
+
+        def chat_json(self, *, system_prompt: str, user_prompt: str, temperature: float = 0.0) -> dict[str, Any]:
+            for reply_text, expected_rubric in by_reply.items():
+                if reply_text in user_prompt:
+                    return {"rubric": expected_rubric, "evidence_quote": "对照原文", "critique": "ok"}
+            raise AssertionError("未匹配到校准样本")
+
+        def chat_text(self, *, system_prompt: str, user_prompt: str, temperature: float = 0.2) -> str:
+            return ""
+
+    report, cal_details = run_judge_calibration(
+        settings=load_settings(env="test"),
+        judge_llm=_OracleCalJudge(),
+    )
+    assert len(cal_details) == 12
+    assert report.agreement_rate == 1.0
+    assert report.cohen_kappa == 1.0
 
 
 def test_audit_log_ttl_expiration_cleanup():

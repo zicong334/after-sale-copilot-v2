@@ -108,6 +108,14 @@ class JudgeNode:
 
         # order_judge：规则引擎确定资格底线 + 政策条款证据 + 大模型生成个性化解释
         order = dict(state.get("order") or {})
+        if not order.get("order_id"):
+            return {
+                "verdict": "NEED_HUMAN",
+                "verdict_reason": "未关联具体订单信息，无法自动核验退换资格。",
+                "evidence_summary": evidence,
+                "draft_reply": "您当前尚未关联具体订单，请先点选需要售后的订单，或直接转交人工坐席为您核实处理。",
+            }
+
         reason = str(state.get("reason") or "七天无理由")
         elig = self.rule_engine.evaluate_return_eligibility(
             order_status=str(order.get("status") or "DELIVERED"),

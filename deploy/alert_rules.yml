@@ -2,13 +2,13 @@ groups:
   - name: after-sale-copilot-alerts
     rules:
       - alert: AfterSaleHighErrorRate
-        expr: rate(aftersale_http_errors_total[5m]) > 0.05
+        expr: rate(aftersale_http_5xx_errors_total[5m]) / clamp_min(rate(aftersale_requests_total[5m]), 1e-6) > 0.05
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: "售后 Copilot 接口 5xx 错误率超过 5%"
-          description: "近 5 分钟接口错误率高于阈值，请立即排查大模型接口或数据库连接。"
+          description: "近 5 分钟服务端 5xx 错误占比超过 5%（不含正常 4xx 业务/鉴权拦截），请立即排查大模型接口或数据库连接。"
 
       - alert: AfterSaleHighLatencyP95
         expr: aftersale_agent_latency_p95_ms > 10000

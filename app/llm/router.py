@@ -101,6 +101,11 @@ class CircuitBreaker:
             self._probe_in_flight = True
             return True
 
+    def release_probe(self) -> None:
+        """非熔断类异常（如 401/403 配置错误或业务解析异常）发生时释放半开探针锁，防止熔断器永久卡死。"""
+        with self._lock:
+            self._probe_in_flight = False
+
     def record_success(self) -> None:
         with self._lock:
             self._failure_count = 0
@@ -184,6 +189,7 @@ class FailoverChatLLM:
                 return result
             except Exception as exc:
                 if not is_circuit_failure(exc):
+                    self.primary_breaker.release_probe()
                     raise
                 self.primary_breaker.record_failure(type(exc).__name__)
                 self._record_event("primary", "fallback" if self.fallback is not None else "degraded", str(exc))
@@ -200,6 +206,7 @@ class FailoverChatLLM:
                     return result
                 except Exception as exc:
                     if not is_circuit_failure(exc):
+                        self.fallback_breaker.release_probe()
                         raise
                     self.fallback_breaker.record_failure(type(exc).__name__)
                     self._record_event("fallback", "degraded", str(exc))

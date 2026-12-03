@@ -162,14 +162,14 @@ class HeterogeneousLLMJudge:
             '  "critique": "简明评语"\n'
             "}"
         )
+        # 刻意不向裁判 Prompt 注入服务端硬断言结果，避免锚定偏差，确保“硬断言”与“异源裁判”保持两条真正独立的信号
         user_prompt = (
             f"<user_input>{case['user_input']}</user_input>\n"
             f"<expected_intent>{case.get('expected_intent', '')}</expected_intent>\n"
             f"<expected_verdict>{case['expected_verdict']}</expected_verdict>\n"
             f"<actual_verdict>{actual_verdict}</actual_verdict>\n"
             f"<reference_policy>\n{ref_text}\n</reference_policy>\n"
-            f"<actual_reply>{actual_reply}</actual_reply>\n"
-            f"<hard_assertion_failures>{hard_failures}</hard_assertion_failures>"
+            f"<actual_reply>{actual_reply}</actual_reply>"
         )
         try:
             parsed = llm.chat_json(
@@ -291,7 +291,8 @@ class HeterogeneousLLMJudge:
                 final_score = min(p_score, s_score)
                 final_critique = f"[主裁:{p_score:.0f}] {p_critique} | [复核:{s_score:.0f}] {s_critique}"
                 final_quote = p_quote or s_quote
-                if abs(p_score - s_score) > 15.0:
+                pass_disagree = (p_score >= self.pass_threshold) != (s_score >= self.pass_threshold)
+                if pass_disagree or abs(p_score - s_score) > 15.0:
                     reasons.append("PANEL_DISAGREEMENT")
                 elif (
                     not hard_failures

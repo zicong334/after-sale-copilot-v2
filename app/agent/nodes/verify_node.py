@@ -7,10 +7,28 @@ from typing import Any
 from app.agent.state import AgentState
 from app.rule_engine import AfterSaleRuleEngine
 
-# 当系统判责为 INELIGIBLE / NEED_HUMAN 时，禁止模型回复出现自相矛盾的“允许自助退货/同意退款”措辞
-_CONTRADICTORY_APPROVAL_RE = re.compile(
-    r"(?:(?<!不)符合.{0,6}(?:退货|换货|退款)条件|已为您(?:直接)?办理(?:退货|退款)|审核已通过|可以为您直接退货)"
+_SENTENCE_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
+
+# 明确表达“允许/已办理退换退款”的正向结论短语
+_POSITIVE_APPROVAL_RE = re.compile(
+    r"(?:符合.{0,8}(?:退货|换货|退款|售后)条件|已为您(?:直接)?办理(?:退货|退款)|审核已通过|可以为您直接退货|支持您的退货申请)"
 )
+
+# 否定或条件前置语境（同分句出现时说明是在陈述规则前提或拒退原因，不应误杀正常自然语言）
+_NEGATION_OR_CONDITIONAL_RE = re.compile(
+    r"(?:不|未|无|非|暂不|无法|并非|如果|若|如|只有|仅在|才符合|超过|超出|原则上)"
+)
+
+
+def has_contradictory_approval(text: str) -> bool:
+    """按分句检测是否存在真实的“结论反转放行”话术，避免误杀“未符合条件/仅在7天内才符合条件”等正常否定与条件句。"""
+    for clause in _SENTENCE_SPLIT_RE.split(str(text or "")):
+        segment = clause.strip()
+        if not segment:
+            continue
+        if _POSITIVE_APPROVAL_RE.search(segment) and not _NEGATION_OR_CONDITIONAL_RE.search(segment):
+            return True
+    return False
 
 
 class VerifyNode:
@@ -33,8 +51,8 @@ class VerifyNode:
             cleaned = cleaned.rstrip("。") + "。注：本申请需经人工坐席最终审核确认后办理退款。"
             fixes.append("ADDED_HUMAN_REVIEW_NOTICE")
 
-        # 2. INELIGIBLE：严防模型话术反转承诺退货，若发现矛盾则强制回退确定性拒退依据
-        elif verdict == "INELIGIBLE" and _CONTRADICTORY_APPROVAL_RE.search(cleaned):
+        # 2. INELIGIBLE：严防模型话术反转承诺退货，同时不误杀“未符合/仅在7天内才符合”等正常解释
+        elif verdict == "INELIGIBLE" and has_contradictory_approval(cleaned):
             cleaned = (
                 f"经核对规则：{verdict_reason or '当前订单暂不符合自助退换货政策条件。'}"
                 "暂不支持自助办理退换，如确有特殊情况可联系人工客服复核。"
@@ -43,7 +61,7 @@ class VerifyNode:
 
         # 3. NEED_HUMAN：严禁输出自助放行承诺，且必须明确告知需人工核实/复核
         elif verdict == "NEED_HUMAN":
-            if _CONTRADICTORY_APPROVAL_RE.search(cleaned):
+            if has_contradictory_approval(cleaned):
                 cleaned = (
                     f"经核对规则：{verdict_reason or '该订单需人工进一步核实。'}"
                     "系统已为您转交人工坐席专席复核处理，请稍候。"
