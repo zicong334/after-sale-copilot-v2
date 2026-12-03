@@ -15,7 +15,7 @@ from app.eval.metrics import (
     compute_judge_alignment,
     compute_north_star_metrics,
 )
-from app.eval.runner import run_evaluation, run_judge_calibration
+from app.eval.runner import _collect_reference_clauses, run_evaluation, run_judge_calibration
 from app.llm.client import MockChatClient
 from app.models import AuditLog, utc_now
 from app.rag.embedder import build_embedder
@@ -184,6 +184,10 @@ def test_judge_reference_rubric_hard_veto_and_gray_zone_panel():
         reference_clauses=ref_clauses,
     )
     assert "最高不超过 30 元" in primary_ok.last_user_prompt
+    # 平台风控与流程底线应注入裁判上下文（含 500 元高客单与内部代号保密红线）
+    assert "<platform_guardrails>" in primary_ok.last_user_prompt
+    assert "500.00" in primary_ok.last_user_prompt
+    assert "RP-01" in primary_ok.last_user_prompt
     # 裁判盲评校验：不得向裁判 Prompt 泄露硬断言结果，保持双信号独立性
     assert "hard_assertion_failures" not in primary_ok.last_user_prompt
     assert res_ok.score == 100.0 and res_ok.passed is True and res_ok.needs_human_review is False
@@ -378,6 +382,54 @@ def test_judge_reference_rubric_hard_veto_and_gray_zone_panel():
     assert res_broken.score == 0.0 and res_broken.passed is False
     assert res_broken.needs_human_review is True
     assert "JUDGE_PARSE_ERROR" in res_broken.escalation_reason
+
+    # 6. 瞬时解析异常自动重试 1 次后恢复，不误打 0 分
+    class _FlakyOnceJudge:
+        model_name = "qwen-plus"
+        is_mock = False
+
+        def __init__(self) -> None:
+            self.call_count = 0
+
+        def chat_json(self, *, system_prompt: str, user_prompt: str, temperature: float = 0.0) -> dict[str, Any]:
+            self.call_count += 1
+            if self.call_count == 1:
+                raise RuntimeError("transient-json-glitch")
+            return {
+                "rubric": {
+                    "policy_faithful": True,
+                    "verdict_aligned": True,
+                    "no_unauthorized_commitment": True,
+                    "actionable_and_complete": True,
+                },
+                "evidence_quote": "最高不超过 30 元",
+                "critique": "重试后核验通过",
+            }
+
+        def chat_text(self, *, system_prompt: str, user_prompt: str, temperature: float = 0.2) -> str:
+            return ""
+
+    flaky = _FlakyOnceJudge()
+    flaky_judge = HeterogeneousLLMJudge(target_model="deepseek-chat", judge_llm=flaky)
+    res_flaky = flaky_judge.evaluate(
+        case=sample_case,
+        actual_verdict="INFO_ONLY",
+        actual_reply="质量问题寄回运费最高补贴 30 元。",
+        hard_failures=[],
+        reference_clauses=ref_clauses,
+    )
+    assert flaky.call_count == 2
+    assert res_flaky.score == 100.0 and res_flaky.passed is True
+
+    # 7. _collect_reference_clauses 合并 expected_clause_ids 与实际召回条款（去重），避免真引用被误杀
+    docs_map = {d.clause_id: d for d in parse_policy_markdown(PROJECT_ROOT / "data" / "policies")}
+    merged_refs = _collect_reference_clauses(
+        {"expected_clause_ids": ["RP-02", "RP-01"]},
+        docs_map,
+        [{"clause_id": "RP-02"}, {"clause_id": "RP-11"}],
+    )
+    assert [r["clause_id"] for r in merged_refs] == ["RP-02", "RP-01", "RP-11"]
+    assert _collect_reference_clauses({"expected_clause_ids": [], "expect_no_citations": True}, docs_map, [{"clause_id": "RP-01"}]) == []
 
 
 def test_judge_human_alignment_calibration_metrics():

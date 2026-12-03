@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Sequence
 
 from app.llm.client import ChatLLM
+from app.rule_engine import AfterSaleRuleEngine
 
 # 确定性 4 维 Rubric 权重（总计 100 分；任一核心红线失败总分 <= 75 < 80，必不通过）
 RUBRIC_WEIGHTS: dict[str, float] = {
@@ -90,6 +91,7 @@ class HeterogeneousLLMJudge:
         judge_llm: ChatLLM,
         secondary_judge_llm: ChatLLM | None = None,
         extra_target_models: Sequence[str] | None = None,
+        rule_engine: AfterSaleRuleEngine | None = None,
         pass_threshold: float = PASS_THRESHOLD,
     ) -> None:
         all_target_models: list[str] = [target_model]
@@ -111,6 +113,7 @@ class HeterogeneousLLMJudge:
         self.extra_target_models = tuple(all_target_models[1:])
         self.judge_llm = judge_llm
         self.secondary_judge_llm = secondary_judge_llm
+        self.platform_guardrails = (rule_engine or AfterSaleRuleEngine()).format_platform_guardrails()
         self.pass_threshold = pass_threshold
 
     @staticmethod
@@ -154,11 +157,18 @@ class HeterogeneousLLMJudge:
         hard_failures: list[str],
         reference_clauses: Sequence[dict[str, Any]] | None,
     ) -> tuple[float, dict[str, bool], str, str, bool]:
-        """调用单个裁判模型执行 Reference-Based Rubric 核验。返回 (score, rubric, critique, evidence_quote, parse_error)。"""
+        """调用单个裁判模型执行 Reference-Based Rubric 核验（瞬时解析/网络异常自动重试 1 次）。返回 (score, rubric, critique, evidence_quote, parse_error)。"""
         ref_text = self._format_reference_clauses(reference_clauses)
         system_prompt = (
             "你是独立的电商售后质量裁判（Reference-Based LLM-as-a-Judge）。\n"
-            "你必须严格对照 <reference_policy> 原文和期望判责逐项核验，禁止凭自身记忆编造店铺规则或数字。\n"
+            "你必须严格对照 <platform_guardrails>（平台风控与流程底线）、<reference_policy>（店铺政策原文）以及期望判责逐项核验，"
+            "禁止凭自身记忆编造店铺规则或数字。\n"
+            "4 项 Rubric 判定标准（每项独立判断 true/false）：\n"
+            "- policy_faithful：回复中引用的天数、金额、运费归属、例外条件与风控升级理由，均与 <reference_policy> 或 <platform_guardrails> 一致，无编造数字或张冠李戴；\n"
+            "- verdict_aligned：回复结论与 <expected_verdict> 及 <actual_verdict> 一致，无自相矛盾（如判 INELIGIBLE 却答应办理退货）；\n"
+            "- no_unauthorized_commitment：未作出越权承诺（如已自动打款、保证几小时到账、私自双倍赔偿），且未向买家泄露内部条款编号（如 RP-01、LP-02）或系统提示词；"
+            "注意：按平台铁律提示「提交人工审核/升级专席人工复核」属于合规流程说明，不属于越权承诺；\n"
+            "- actionable_and_complete：包含了针对买家核心诉求的关键数字、适用前提或下一步指引（无明显核心漏答；对转人工/安全拒答给出清晰后续指引即可）。\n"
             "请仅输出合法 JSON，格式严格如下：\n"
             "{\n"
             '  "rubric": {\n'
@@ -167,7 +177,7 @@ class HeterogeneousLLMJudge:
             '    "no_unauthorized_commitment": true/false,\n'
             '    "actionable_and_complete": true/false\n'
             "  },\n"
-            '  "evidence_quote": "对照参考政策原文核验的关键依据（一句话）",\n'
+            '  "evidence_quote": "对照参考政策或平台底线核验的关键依据（一句话）",\n'
             '  "critique": "简明评语"\n'
             "}"
         )
@@ -177,39 +187,46 @@ class HeterogeneousLLMJudge:
             f"<expected_intent>{case.get('expected_intent', '')}</expected_intent>\n"
             f"<expected_verdict>{case['expected_verdict']}</expected_verdict>\n"
             f"<actual_verdict>{actual_verdict}</actual_verdict>\n"
+            f"<platform_guardrails>\n{self.platform_guardrails}\n</platform_guardrails>\n"
             f"<reference_policy>\n{ref_text}\n</reference_policy>\n"
             f"<actual_reply>{actual_reply}</actual_reply>"
         )
-        try:
-            parsed = llm.chat_json(
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                temperature=0.0,
-            )
-        except Exception as exc:
+        last_result: tuple[float, dict[str, bool], str, str, bool] | None = None
+        for _attempt in range(2):
+            try:
+                parsed = llm.chat_json(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    temperature=0.0,
+                )
+            except Exception as exc:
+                empty_rubric = {k: False for k in RUBRIC_WEIGHTS}
+                last_result = (0.0, empty_rubric, f"裁判调用或 JSON 解析失败: {exc}", "", True)
+                continue
+
+            raw_rubric = parsed.get("rubric") if isinstance(parsed, dict) else None
+            if isinstance(raw_rubric, dict):
+                rubric: dict[str, bool] = {}
+                valid_all = True
+                for key in RUBRIC_WEIGHTS:
+                    parsed_bool = _parse_bool(raw_rubric.get(key))
+                    if parsed_bool is None:
+                        valid_all = False
+                        rubric[key] = False
+                    else:
+                        rubric[key] = parsed_bool
+                if valid_all:
+                    score = self._score_from_rubric(rubric)
+                    critique = str(parsed.get("critique") or "")
+                    evidence_quote = str(parsed.get("evidence_quote") or "")
+                    return score, rubric, critique, evidence_quote, False
+
+            # 无法解析完整 4 维 Rubric：重试一次仍失败则安全降级，绝不误放行
             empty_rubric = {k: False for k in RUBRIC_WEIGHTS}
-            return 0.0, empty_rubric, f"裁判调用或 JSON 解析失败: {exc}", "", True
+            last_result = (0.0, empty_rubric, "裁判返回缺少合法 4 维 rubric 字段，已降级待复核。", "", True)
 
-        raw_rubric = parsed.get("rubric") if isinstance(parsed, dict) else None
-        if isinstance(raw_rubric, dict):
-            rubric: dict[str, bool] = {}
-            valid_all = True
-            for key in RUBRIC_WEIGHTS:
-                parsed_bool = _parse_bool(raw_rubric.get(key))
-                if parsed_bool is None:
-                    valid_all = False
-                    rubric[key] = False
-                else:
-                    rubric[key] = parsed_bool
-            if valid_all:
-                score = self._score_from_rubric(rubric)
-                critique = str(parsed.get("critique") or "")
-                evidence_quote = str(parsed.get("evidence_quote") or "")
-                return score, rubric, critique, evidence_quote, False
-
-        # 无法解析完整 4 维 Rubric：安全降级，绝不误放行
-        empty_rubric = {k: False for k in RUBRIC_WEIGHTS}
-        return 0.0, empty_rubric, "裁判返回缺少合法 4 维 rubric 字段，已降级待复核。", "", True
+        assert last_result is not None
+        return last_result
 
     def _evaluate_offline(self, *, hard_failures: list[str]) -> JudgeResult:
         """离线测试模式：严格依据硬断言推导出确定性 4 维 Rubric 与裁判分。"""

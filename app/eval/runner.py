@@ -101,7 +101,7 @@ def _collect_reference_clauses(
     docs_map: dict[str, Any],
     retrieved_citations: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """为裁判准备标准参考政策原文：优先按 expected_clause_ids 精确锚定，彻底防裁判凭记忆臆判。"""
+    """为裁判准备标准参考政策原文：合并 expected_clause_ids 与工作流实际召回条款（去重），避免真实引用被误杀为幻觉。"""
     refs: list[dict[str, Any]] = []
     seen: set[str] = set()
     for cid in case.get("expected_clause_ids") or []:
@@ -110,7 +110,7 @@ def _collect_reference_clauses(
             refs.append({"clause_id": doc.clause_id, "title": doc.title, "content": doc.content})
             seen.add(doc.clause_id)
 
-    if not refs and not case.get("expect_no_citations"):
+    if not case.get("expect_no_citations"):
         for c in retrieved_citations:
             cid = str(c.get("clause_id") or "")
             doc = docs_map.get(cid)
@@ -174,6 +174,7 @@ def run_evaluation(
         judge_llm=judge_llm,
         secondary_judge_llm=resolved_secondary,
         extra_target_models=extra_targets,
+        rule_engine=rule_engine,
     )
 
     eval_file = cases_path or (PROJECT_ROOT / "data" / "eval" / "eval_cases.json")
@@ -295,6 +296,7 @@ def run_judge_calibration(
         judge_llm=active_judge,
         secondary_judge_llm=active_secondary,
         extra_target_models=extra_targets,
+        rule_engine=AfterSaleRuleEngine(),
     )
 
     cal_file = calibration_path or (PROJECT_ROOT / "data" / "eval" / "judge_calibration.json")
