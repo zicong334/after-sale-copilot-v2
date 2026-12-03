@@ -1,0 +1,31 @@
+# 开发环境配置（dev）：独立数据库与独立 Redis DB，严禁与生产共用凭据
+database:
+  url: postgresql+psycopg://copilot_dev:copilot_dev_pwd@127.0.0.1:5432/after_sale_v2_dev
+  pool_size: 5
+  max_overflow: 10
+
+redis:
+  url: redis://:dev_redis_pwd@127.0.0.1:6379/0
+  key_prefix: "dev:aftersale"
+
+llm:
+  provider: openai_compatible
+  model: deepseek-chat
+  base_url: https://api.deepseek.com/v1
+  api_key_env: DEV_LLM_API_KEY
+  timeout_seconds: 45
+
+judge_llm:
+  # 强制与业务模型异源，消除同源裁判自偏好偏差
+  provider: openai_compatible
+  model: qwen-plus
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  api_key_env: DEV_JUDGE_API_KEY
+  timeout_seconds: 45
+
+rag:
+  embedding_provider: openai_compatible  # 生产/开发可指向 BGE Serving API；无 Key 时优雅回退本地/测试模式
+  embedding_base_url: http://127.0.0.1:8081/v1
+  embedding_api_key_env: DEV_EMBEDDING_API_KEY
+  rerank_base_url: http://127.0.0.1:8082/v1
+  rerank_api_key_env: DEV_RERANK_API_KEY

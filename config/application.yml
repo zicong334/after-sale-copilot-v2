@@ -1,0 +1,21 @@
+# 全局主配置文件：声明当前激活环境（可通过环境变量 APP_ENV 覆盖）
+app:
+  name: after-sale-copilot-v2
+  active_env: dev  # 可选值：dev / test / uat / prod
+  graceful_shutdown_seconds: 60
+
+audit:
+  retention_days: 90  # 审计全文默认保留 90 天，到期由清理任务按 expires_at 自动过期
+
+rag:
+  embedding_model: BAAI/bge-m3
+  rerank_model: BAAI/bge-reranker-v2-m3
+  top_k_recall: 10
+  top_k_final: 3
+  rrf_k: 60
+  similarity_threshold: 0.35
+
+cache:
+  similarity_threshold: 0.92
+  ttl_seconds: 1800
+  ttl_jitter_ratio: 0.2

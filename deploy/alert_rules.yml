@@ -1,0 +1,20 @@
+groups:
+  - name: after-sale-copilot-alerts
+    rules:
+      - alert: AfterSaleHighErrorRate
+        expr: rate(aftersale_http_errors_total[5m]) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "售后 Copilot 接口 5xx 错误率超过 5%"
+          description: "近 5 分钟接口错误率高于阈值，请立即排查大模型接口或数据库连接。"
+
+      - alert: AfterSaleHighLatencyP95
+        expr: aftersale_agent_latency_p95_ms > 10000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "售后判责 Agent 响应 P95 超过 10 秒"
+          description: "模型或检索延迟偏高，请检查 BGE Embedding/Rerank 服务与主模型状态。"

@@ -1,0 +1,424 @@
+"""极简核心 FastAPI 服务入口（6 个核心售后业务接口 + RBAC 鉴权 + PII 脱敏/熔断容灾 + 演示前端托管）。"""
+from __future__ import annotations
+
+import datetime as dt
+import time
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from app.agent.workflow import AfterSaleWorkflow
+from app.db import build_engine, build_session_factory, init_db
+from app.llm.client import build_target_llm
+from app.llm.router import FailoverChatLLM
+from app.models import AfterSaleTicket, AuditLog, Order, utc_now
+from app.order_flow import cancel_after_sale, initiate_after_sale, review_after_sale
+from app.pii import MaskingChatLLM
+from app.rag.embedder import build_embedder
+from app.rag.hybrid_retriever import HybridPolicyRetriever, parse_policy_markdown
+from app.rag.reranker import build_reranker
+from app.rag.semantic_cache import RedisSemanticCache
+from app.rule_engine import AfterSaleRuleEngine
+from app.security import (
+    DEMO_ACCOUNTS,
+    assert_agent_role,
+    assert_customer_scope,
+    create_access_token,
+    optional_auth_header,
+    resolve_identity,
+)
+from app.settings import PROJECT_ROOT, AppSettings, load_settings
+
+
+class DemoTokenRequest(BaseModel):
+    account_id: str = Field(..., min_length=1, max_length=64)
+
+
+class InitiateRequest(BaseModel):
+    order_id: str = Field(..., min_length=3, max_length=64)
+    customer_id: str = Field(..., min_length=1, max_length=64)
+    reason: str = Field(default="七天无理由", max_length=64)
+    user_message: str = Field(default="", max_length=2000)
+
+
+class ConsultRequest(BaseModel):
+    customer_id: str = Field(..., min_length=1, max_length=64)
+    tenant_id: str = Field(default="default", max_length=64)
+    query: str = Field(..., min_length=1, max_length=2000)
+    order_id: str | None = Field(default=None, max_length=64)
+
+
+class CancelRequest(BaseModel):
+    customer_id: str = Field(..., min_length=1, max_length=64)
+
+
+class ReviewRequest(BaseModel):
+    reviewer_id: str = Field(..., min_length=1, max_length=64)
+    approve: bool
+    note: str = Field(default="", max_length=500)
+
+
+def _try_build_redis(redis_url: str) -> Any:
+    if not redis_url:
+        return None
+    try:
+        import redis
+
+        client = redis.Redis.from_url(redis_url, decode_responses=True)
+        client.ping()
+        return client
+    except Exception:
+        return None
+
+
+def create_app(settings: AppSettings | None = None) -> FastAPI:
+    cfg = settings or load_settings()
+    engine = build_engine(cfg)
+    init_db(engine)
+    session_factory = build_session_factory(engine)
+
+    rule_engine = AfterSaleRuleEngine()
+    embedder = build_embedder(cfg)
+    reranker = build_reranker(cfg)
+    retriever = HybridPolicyRetriever(
+        embedder=embedder,
+        reranker=reranker,
+        rrf_k=cfg.rrf_k,
+        top_k_recall=cfg.top_k_recall,
+        top_k_final=cfg.top_k_final,
+    )
+    with session_factory() as s:
+        retriever.index_docs(parse_policy_markdown(PROJECT_ROOT / "data" / "policies"), session=s)
+
+    redis_client = _try_build_redis(cfg.redis_url)
+    sem_cache = RedisSemanticCache(
+        embedder=embedder,
+        rule_engine=rule_engine,
+        redis_client=redis_client,
+        key_prefix=cfg.redis_key_prefix,
+        similarity_threshold=cfg.cache_similarity_threshold,
+        ttl_seconds=cfg.cache_ttl_seconds,
+        ttl_jitter_ratio=cfg.cache_ttl_jitter_ratio,
+    )
+    raw_llm = build_target_llm(cfg)
+    llm = MaskingChatLLM(FailoverChatLLM(primary=raw_llm), rule_engine=rule_engine)
+    workflow = AfterSaleWorkflow(rule_engine=rule_engine, retriever=retriever, llm=llm)
+
+    metrics_state = {"requests_total": 0, "errors_total": 0, "cache_hits_total": 0, "latencies_ms": []}
+
+    app = FastAPI(title="After-Sale Copilot v2", version="2.0.0")
+    app.state.settings = cfg
+    app.state.engine = engine
+    app.state.session_factory = session_factory
+    app.state.retriever = retriever
+    app.state.cache = sem_cache
+    app.state.workflow = workflow
+
+    # 演示辅助接口：签发本地演示 JWT（仅 dev/test 可用，prod 禁止使用）
+    @app.post("/api/v2/auth/demo-token")
+    def api_demo_token(req: DemoTokenRequest) -> dict[str, Any]:
+        if cfg.env == "prod":
+            raise HTTPException(status_code=403, detail="生产环境禁用演示签发接口")
+        account = DEMO_ACCOUNTS.get(req.account_id)
+        if account is None:
+            raise HTTPException(status_code=404, detail=f"未找到演示账号: {req.account_id}")
+        token = create_access_token(sub=req.account_id, role=account["role"])
+        return {
+            "token": token,
+            "account_id": req.account_id,
+            "role": account["role"],
+            "display_name": account["display_name"],
+        }
+
+    # 演示/工作台查询接口：列出订单与售后工单（严格按角色与客户归属过滤）
+    @app.get("/api/v2/orders")
+    def api_list_orders(
+        customer_id: str | None = None,
+        authorization: str | None = Depends(optional_auth_header),
+    ) -> dict[str, Any]:
+        identity = resolve_identity(authorization, app_env=cfg.env)
+        if identity is not None and identity.role == "buyer":
+            scoped_customer = identity.sub
+        else:
+            scoped_customer = customer_id
+
+        with session_factory() as s:
+            stmt = select(Order).order_by(Order.created_at.desc())
+            if scoped_customer:
+                stmt = stmt.where(Order.customer_id == scoped_customer)
+            rows = s.execute(stmt).scalars().all()
+            return {
+                "orders": [
+                    {
+                        "order_id": o.order_id,
+                        "customer_id": o.customer_id,
+                        "status": o.status,
+                        "carrier": o.carrier,
+                        "category": o.category,
+                        "amount_cents": o.amount_cents,
+                        "days_since_delivery": o.days_since_delivery(),
+                    }
+                    for o in rows
+                ]
+            }
+
+    @app.get("/api/v2/tickets")
+    def api_list_tickets(
+        customer_id: str | None = None,
+        authorization: str | None = Depends(optional_auth_header),
+    ) -> dict[str, Any]:
+        identity = resolve_identity(authorization, app_env=cfg.env)
+        if identity is not None and identity.role == "buyer":
+            scoped_customer = identity.sub
+        else:
+            scoped_customer = customer_id
+
+        with session_factory() as s:
+            stmt = select(AfterSaleTicket).order_by(AfterSaleTicket.created_at.desc())
+            if scoped_customer:
+                stmt = stmt.where(AfterSaleTicket.customer_id == scoped_customer)
+            rows = s.execute(stmt).scalars().all()
+            return {
+                "tickets": [
+                    {
+                        "ticket_id": t.ticket_id,
+                        "order_id": t.order_id,
+                        "customer_id": t.customer_id,
+                        "reason": t.reason,
+                        "status": t.status,
+                        "ai_verdict": t.ai_verdict,
+                        "ai_evidence": t.ai_evidence,
+                        "agent_suggestion": t.agent_suggestion,
+                        "reviewer_id": t.reviewer_id,
+                        "review_note": t.review_note,
+                    }
+                    for t in rows
+                ]
+            }
+
+    # 接口 1：买家发起售后（自动按待发货拦截 / 运输中拦件 / 已签收进 AI 判责分流）
+    @app.post("/api/v2/after-sales/initiate")
+    def api_initiate(
+        req: InitiateRequest,
+        authorization: str | None = Depends(optional_auth_header),
+    ) -> dict[str, Any]:
+        identity = resolve_identity(authorization, app_env=cfg.env)
+        assert_customer_scope(identity, req.customer_id)
+        metrics_state["requests_total"] += 1
+        t0 = time.perf_counter()
+        with session_factory() as s:
+            def _run_ai(order: Order, reason: str, message: str) -> dict[str, Any]:
+                out = workflow.run(
+                    user_input=message or f"订单 {order.order_id} 申请{reason}",
+                    customer_id=req.customer_id,
+                    order={
+                        "order_id": order.order_id,
+                        "customer_id": order.customer_id,
+                        "status": order.status,
+                        "amount_cents": order.amount_cents,
+                        "category": order.category,
+                        "days_since_delivery": order.days_since_delivery(),
+                        "reason": reason,
+                        "force_judge": True,
+                    },
+                )
+                return dict(out)
+
+            try:
+                outcome = initiate_after_sale(
+                    s,
+                    order_id=req.order_id,
+                    customer_id=req.customer_id,
+                    reason=req.reason,
+                    user_message=req.user_message,
+                    rule_engine=rule_engine,
+                    ai_judge_fn=_run_ai,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        elapsed = (time.perf_counter() - t0) * 1000.0
+        metrics_state["latencies_ms"].append(elapsed)
+        return {
+            "ticket_id": outcome.ticket_id,
+            "order_id": outcome.order_id,
+            "order_status": outcome.order_status,
+            "ticket_status": outcome.ticket_status,
+            "used_llm": outcome.used_llm,
+            "ai_verdict": outcome.ai_verdict,
+            "message": outcome.message,
+            "citations": outcome.citations,
+        }
+
+    # 接口 2：政策问答与售后智能协商（走 BGE 向量语义缓存 + LangGraph 5 节点）
+    @app.post("/api/v2/after-sales/consult")
+    def api_consult(
+        req: ConsultRequest,
+        authorization: str | None = Depends(optional_auth_header),
+    ) -> dict[str, Any]:
+        identity = resolve_identity(authorization, app_env=cfg.env)
+        assert_customer_scope(identity, req.customer_id)
+        metrics_state["requests_total"] += 1
+        t0 = time.perf_counter()
+
+        order_dict: dict[str, Any] | None = None
+        if req.order_id:
+            with session_factory() as s:
+                order = s.get(Order, req.order_id)
+                if order is None or order.customer_id != req.customer_id:
+                    raise HTTPException(status_code=404, detail="订单不存在或无权查询")
+                order_dict = {
+                    "order_id": order.order_id,
+                    "customer_id": order.customer_id,
+                    "status": order.status,
+                    "amount_cents": order.amount_cents,
+                    "category": order.category,
+                    "days_since_delivery": order.days_since_delivery(),
+                }
+
+        if order_dict is None:
+            cached = sem_cache.lookup(tenant_id=req.tenant_id, query=req.query)
+            if cached is not None:
+                metrics_state["cache_hits_total"] += 1
+                return {
+                    "cache_hit": True,
+                    "intent": "policy_qa",
+                    "verdict": "INFO_ONLY",
+                    "reply": cached.reply,
+                    "citations": cached.citations,
+                }
+
+        out = workflow.run(
+            user_input=req.query,
+            customer_id=req.customer_id,
+            tenant_id=req.tenant_id,
+            order=order_dict,
+        )
+        elapsed = (time.perf_counter() - t0) * 1000.0
+        metrics_state["latencies_ms"].append(elapsed)
+
+        if order_dict is None and out.get("intent") == "policy_qa":
+            sem_cache.store(
+                tenant_id=req.tenant_id,
+                query=req.query,
+                intent="policy_qa",
+                reply=str(out.get("reply") or ""),
+                citations=list(out.get("citations") or []),
+            )
+
+        with session_factory() as s:
+            now = utc_now()
+            s.add(
+                AuditLog(
+                    trace_id=str(out.get("trace_id") or ""),
+                    customer_id=req.customer_id,
+                    order_id=req.order_id,
+                    intent=str(out.get("intent") or ""),
+                    verdict=str(out.get("verdict") or ""),
+                    user_query=req.query,
+                    reply_text=str(out.get("reply") or ""),
+                    latency_ms=elapsed,
+                    created_at=now,
+                    expires_at=now + dt.timedelta(days=cfg.audit_retention_days),
+                )
+            )
+            s.commit()
+
+        return {
+            "cache_hit": False,
+            "trace_id": out.get("trace_id"),
+            "intent": out.get("intent"),
+            "verdict": out.get("verdict"),
+            "reply": out.get("reply"),
+            "citations": out.get("citations") or [],
+            "agent_suggestion": out.get("agent_suggestion"),
+        }
+
+    # 接口 3：买家主动取消售后
+    @app.post("/api/v2/after-sales/{ticket_id}/cancel")
+    def api_cancel(
+        ticket_id: str,
+        req: CancelRequest,
+        authorization: str | None = Depends(optional_auth_header),
+    ) -> dict[str, Any]:
+        identity = resolve_identity(authorization, app_env=cfg.env)
+        assert_customer_scope(identity, req.customer_id)
+        with session_factory() as s:
+            try:
+                t = cancel_after_sale(s, ticket_id=ticket_id, customer_id=req.customer_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return {"ticket_id": t.ticket_id, "status": t.status, "note": t.review_note}
+
+    # 接口 4：人工坐席最终审核退款/赔付（赔付必经人工 + RBAC 严禁买家自审）
+    @app.post("/api/v2/after-sales/{ticket_id}/review")
+    def api_review(
+        ticket_id: str,
+        req: ReviewRequest,
+        authorization: str | None = Depends(optional_auth_header),
+    ) -> dict[str, Any]:
+        identity = resolve_identity(authorization, app_env=cfg.env)
+        assert_agent_role(identity)
+        effective_reviewer = identity.sub if identity is not None else req.reviewer_id
+        with session_factory() as s:
+            try:
+                t = review_after_sale(
+                    s,
+                    ticket_id=ticket_id,
+                    reviewer_id=effective_reviewer,
+                    approve=req.approve,
+                    note=req.note,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return {
+                "ticket_id": t.ticket_id,
+                "status": t.status,
+                "reviewer_id": t.reviewer_id,
+                "review_note": t.review_note,
+            }
+
+    # 接口 5：政策知识库热更新（重建 BGE 向量索引 + 清空对应租户语义缓存，仅坐席可操作）
+    @app.post("/api/v2/kb/reload")
+    def api_kb_reload(
+        tenant_id: str = "default",
+        authorization: str | None = Depends(optional_auth_header),
+    ) -> dict[str, Any]:
+        identity = resolve_identity(authorization, app_env=cfg.env)
+        assert_agent_role(identity)
+        with session_factory() as s:
+            count = retriever.index_docs(parse_policy_markdown(PROJECT_ROOT / "data" / "policies"), session=s)
+        sem_cache.clear_tenant(tenant_id)
+        rule_engine.reload()
+        return {"reloaded_clauses": count, "embedding_model": embedder.model_name}
+
+    # 接口 6：健康检查与 Prometheus 指标暴露
+    @app.get("/health")
+    def api_health() -> dict[str, Any]:
+        return {"status": "ok", "env": cfg.env, "embedding_model": embedder.model_name}
+
+    @app.get("/metrics")
+    def api_metrics() -> Response:
+        lats = metrics_state["latencies_ms"][-500:]
+        p95 = sorted(lats)[int(len(lats) * 0.95)] if lats else 0.0
+        body = "\n".join(
+            [
+                f'aftersale_requests_total {metrics_state["requests_total"]}',
+                f'aftersale_http_errors_total {metrics_state["errors_total"]}',
+                f'aftersale_cache_hits_total {metrics_state["cache_hits_total"]}',
+                f"aftersale_agent_latency_p95_ms {p95:.2f}",
+            ]
+        ) + "\n"
+        return Response(content=body, media_type="text/plain; version=0.0.4")
+
+    frontend_dir = PROJECT_ROOT / "frontend"
+    if frontend_dir.is_dir():
+        app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
+
+    return app
+
+
+app = create_app()

@@ -1,0 +1,33 @@
+# 生产环境配置（prod）：全部敏感连接串与密钥均通过环境变量注入，与开发/测试完全隔离
+app:
+  graceful_shutdown_seconds: 60
+
+database:
+  url: ${PROD_DATABASE_URL}
+  pool_size: 20
+  max_overflow: 40
+
+redis:
+  url: ${PROD_REDIS_URL}
+  key_prefix: "prod:aftersale"
+
+llm:
+  provider: openai_compatible
+  model: deepseek-chat
+  base_url: ${PROD_LLM_BASE_URL}
+  api_key_env: PROD_LLM_API_KEY
+  timeout_seconds: 50
+
+judge_llm:
+  provider: openai_compatible
+  model: gpt-4o
+  base_url: ${PROD_JUDGE_BASE_URL}
+  api_key_env: PROD_JUDGE_API_KEY
+  timeout_seconds: 50
+
+rag:
+  embedding_provider: openai_compatible
+  embedding_base_url: ${PROD_EMBEDDING_BASE_URL}
+  embedding_api_key_env: PROD_EMBEDDING_API_KEY
+  rerank_base_url: ${PROD_RERANK_BASE_URL}
+  rerank_api_key_env: PROD_RERANK_API_KEY

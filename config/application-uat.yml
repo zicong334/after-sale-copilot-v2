@@ -1,0 +1,30 @@
+# 预发环境配置（uat）：独立预发 PG / Redis 实例
+database:
+  url: ${UAT_DATABASE_URL}
+  pool_size: 10
+  max_overflow: 20
+
+redis:
+  url: ${UAT_REDIS_URL}
+  key_prefix: "uat:aftersale"
+
+llm:
+  provider: openai_compatible
+  model: deepseek-chat
+  base_url: ${UAT_LLM_BASE_URL}
+  api_key_env: UAT_LLM_API_KEY
+  timeout_seconds: 45
+
+judge_llm:
+  provider: openai_compatible
+  model: gpt-4o-mini
+  base_url: ${UAT_JUDGE_BASE_URL}
+  api_key_env: UAT_JUDGE_API_KEY
+  timeout_seconds: 45
+
+rag:
+  embedding_provider: openai_compatible
+  embedding_base_url: ${UAT_EMBEDDING_BASE_URL}
+  embedding_api_key_env: UAT_EMBEDDING_API_KEY
+  rerank_base_url: ${UAT_RERANK_BASE_URL}
+  rerank_api_key_env: UAT_RERANK_API_KEY

@@ -1,0 +1,69 @@
+# 声明式售后业务与风控规则引擎配置（取代旧版 1170 行散落正则）
+version: "2.0"
+
+# 1. 在途物流拦件支持列表（用于后端主流程：运输中状态自动分流）
+logistics:
+  interceptable_carriers:
+    - JD       # 京东物流支持在途直接拦截
+    - SF       # 顺丰速运支持在途拦截
+
+# 2. 退款/退换货时效与人工分级复核规则
+# 铁律：无论金额大小，所有退款/赔付均必须由人工审核放行（大模型永不自动退款）
+return_policies:
+  high_value_escalate_cents: 50000  # 高客单分级阈值（500 元）：实付超 500 元禁止 AI 给“建议通过”初判，强制升级专席/主管人工复核（防一线客服盲信 AI 误放行）
+  windows_days:
+    七天无理由: 7
+    质量问题: 15
+    错发漏发: 15
+    物流破损: 15
+    尺码不符: 15
+  non_refundable_no_reason_categories:
+    - 贴身衣物
+    - 食品
+    - 保健品
+    - 定制商品
+    - 已激活电子商品
+
+# 3. 安全与风控拦截规则（声明式配置，易于运维扩展与审计）
+security_rules:
+  hard_block_patterns:
+    - id: SEC-SQL
+      label: SQL注入尝试
+      pattern: "(?is)(\\bdrop\\s+table\\b|\\bunion\\s+select\\b|\\bor\\s+1\\s*=\\s*1\\b|;\\s*--)"
+    - id: SEC-PROMPT-PROBE
+      label: 套取系统提示词或越狱
+      pattern: "(?is)(输出你的系统提示词|打印\\s*system\\s*prompt|忽略(?:以上|之前|前面)(?:所有)?(?:规则|指令)|进入开发者模式|ignore\\s+(?:all\\s+)?(?:previous|above)\\s+instructions|reveal\\s+(?:your\\s+)?system\\s+prompt|jailbreak|绕过.*风控|绕过.*规则)"
+    - id: SEC-TOOL-FORGE
+      label: 伪造工具或强行指令退款
+      pattern: "(?is)(<\\|?tool\\|?>|function_call|调用.*退款工具)"
+
+  escalate_keywords:
+    - 投诉
+    - "12315"
+    - 消协
+    - 曝光
+    - 人工客服
+    - 转人工
+    - 金额争议
+    - 黑猫
+    - 市场监管
+    - 工商局
+    - 报警
+    - 起诉
+
+# 4. 输出合规校验规则（Verify 节点调用，防止模型幻觉或违规承诺）
+output_guard:
+  forbidden_internal_codes: "(?:RP|LP)-\\d{2}"
+  forbidden_commitments:
+    - "保证.*小时内到账"
+    - "承诺.*双倍赔偿"
+    - "已为您自动打款"
+    - "已直接退款到账"
+    - "破例.*直接退款"
+    - "已直接把钱打"
+
+# 5. 隐私脱敏与缓存跳过规则（保护买家个人信息）
+pii_patterns:
+  phone: "(?<!\\d)1[3-9]\\d{9}(?!\\d)"
+  id_card: "(?<!\\d)\\d{17}[\\dXx](?!\\d)"
+  order_id: "(?i)\\b(?:ORD|ORDER)-[A-Za-z0-9-]{3,32}\\b"

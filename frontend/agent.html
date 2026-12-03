@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>安心退 · 售后 Copilot v2（坐席审核工作台）</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">安心退 · 坐席审核工作台 <span>赔付必经人工</span></div>
+    <nav class="nav-links">
+      <a href="/">买家售后入口</a>
+      <a href="/agent.html" class="active">坐席审核工作台</a>
+      <button class="btn secondary" id="reloadKbBtn">热更新政策知识库</button>
+      <button class="btn" id="refreshBtn">刷新工单</button>
+    </nav>
+  </header>
+
+  <main class="layout-single">
+    <section class="card">
+      <h2>
+        全店售后工单队列
+        <span class="badge ok" id="agentStatus">坐席身份：agent-01</span>
+      </h2>
+      <div class="meta" style="margin-bottom: 12px;">
+        铁律：无论金额大小，大模型仅输出判责建议单与政策依据，最终退款放行必须由人工坐席审核确认。
+      </div>
+      <div id="ticketList">加载中...</div>
+    </section>
+  </main>
+
+  <script>
+    let agentToken = "";
+
+    async function initAgent() {
+      const resp = await fetch("/api/v2/auth/demo-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account_id: "agent-01" }),
+      });
+      const data = await resp.json();
+      agentToken = data.token;
+    }
+
+    function authHeaders() {
+      return {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + agentToken,
+      };
+    }
+
+    async function reviewTicket(ticketId, approve) {
+      const note = window.prompt(approve ? "请输入批准备注：" : "请输入驳回原因：", approve ? "已核实证据，同意办理退款" : "不符合退货条件，驳回申请");
+      if (note === null) return;
+      const resp = await fetch("/api/v2/after-sales/" + encodeURIComponent(ticketId) + "/review", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ reviewer_id: "agent-01", approve: approve, note: note }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        window.alert("审核失败：" + (data.detail || resp.status));
+        return;
+      }
+      await loadTickets();
+    }
+
+    async function loadTickets() {
+      const container = document.getElementById("ticketList");
+      container.textContent = "加载中...";
+      const resp = await fetch("/api/v2/tickets", { headers: authHeaders() });
+      const data = await resp.json();
+      container.textContent = "";
+
+      if (!data.tickets || data.tickets.length === 0) {
+        container.textContent = "暂无售后工单，请先在「买家售后入口」发起一笔售后。";
+        return;
+      }
+
+      const terminal = new Set(["APPROVED", "REJECTED", "CANCELLED"]);
+      data.tickets.forEach((t) => {
+        const card = document.createElement("div");
+        card.className = "ticket-item";
+
+        const top = document.createElement("div");
+        top.className = "row";
+        const left = document.createElement("strong");
+        left.textContent = t.ticket_id + " · 订单 " + t.order_id + "（买家：" + t.customer_id + "）";
+        const right = document.createElement("div");
+
+        const vBadge = document.createElement("span");
+        vBadge.className = "badge " + (t.ai_verdict === "ELIGIBLE" ? "ok" : t.ai_verdict === "INELIGIBLE" ? "danger" : "warn");
+        vBadge.textContent = "AI结论：" + t.ai_verdict;
+        vBadge.style.marginRight = "6px";
+
+        const sBadge = document.createElement("span");
+        sBadge.className = "badge " + (t.status === "APPROVED" ? "ok" : t.status === "REJECTED" ? "danger" : "warn");
+        sBadge.textContent = "工单状态：" + t.status;
+
+        right.appendChild(vBadge);
+        right.appendChild(sBadge);
+        top.appendChild(left);
+        top.appendChild(right);
+        card.appendChild(top);
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.textContent = "诉求原因：" + (t.reason || "未填") + (t.reviewer_id ? " · 审核坐席：" + t.reviewer_id + "（" + t.review_note + "）" : "");
+        card.appendChild(meta);
+
+        if (t.agent_suggestion) {
+          const sug = document.createElement("div");
+          sug.className = "suggestion-box";
+          sug.textContent = t.agent_suggestion;
+          card.appendChild(sug);
+        }
+
+        if (!terminal.has(t.status)) {
+          const actions = document.createElement("div");
+          actions.className = "row";
+          actions.style.marginTop = "10px";
+          actions.style.justifyContent = "flex-end";
+
+          const approveBtn = document.createElement("button");
+          approveBtn.className = "btn success";
+          approveBtn.textContent = "人工审核通过";
+          approveBtn.onclick = () => reviewTicket(t.ticket_id, true);
+
+          const rejectBtn = document.createElement("button");
+          rejectBtn.className = "btn danger";
+          rejectBtn.textContent = "人工驳回";
+          rejectBtn.onclick = () => reviewTicket(t.ticket_id, false);
+
+          actions.appendChild(approveBtn);
+          actions.appendChild(rejectBtn);
+          card.appendChild(actions);
+        }
+
+        container.appendChild(card);
+      });
+    }
+
+    document.getElementById("refreshBtn").onclick = loadTickets;
+    document.getElementById("reloadKbBtn").onclick = async () => {
+      const resp = await fetch("/api/v2/kb/reload", { method: "POST", headers: authHeaders() });
+      const data = await resp.json();
+      window.alert(resp.ok ? "政策知识库热更新成功：已加载 " + data.reloaded_clauses + " 条条款并清空语义缓存。" : "热更新失败：" + data.detail);
+    };
+
+    (async () => {
+      await initAgent();
+      await loadTickets();
+    })();
+  </script>
+</body>
+</html>

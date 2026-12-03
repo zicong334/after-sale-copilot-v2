@@ -1,0 +1,113 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.13"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  lint-and-test:
+    name: lint + pytest (offline test env)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile check & YAML validation
+        run: |
+          python -m compileall -q app tests alembic
+          python -c "import yaml, pathlib; [yaml.safe_load(p.read_text(encoding='utf-8')) for p in pathlib.Path('config').glob('*.yml')]; yaml.safe_load(pathlib.Path('config/rules.yaml').read_text(encoding='utf-8')); print('YAML OK')"
+      - name: Run unit & E2E tests
+        env:
+          APP_ENV: test
+        run: python -m pytest tests -v
+
+  eval-gates:
+    name: eval (smoke 12 + regression 58)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run CI smoke suite (12 cases)
+        env:
+          APP_ENV: test
+        run: python -m app.eval.runner --suite smoke
+      - name: Run full regression suite (58 cases)
+        env:
+          APP_ENV: test
+        run: python -m app.eval.runner --suite all --save-report "$RUNNER_TEMP/eval_report.json"
+      - name: Upload eval report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: ${{ runner.temp }}/eval_report.json
+          if-no-files-found: warn
+
+  pg-redis-runtime:
+    name: PostgreSQL 16 + Redis 7 migration & runtime check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: copilot_ci
+          POSTGRES_PASSWORD: copilot_ci_pwd
+          POSTGRES_DB: after_sale_v2_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U copilot_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql+psycopg://copilot_ci:copilot_ci_pwd@127.0.0.1:5432/after_sale_v2_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify Alembic bidirectional migration on PostgreSQL 16
+        run: |
+          python -m alembic upgrade head
+          python -m alembic downgrade base
+          python -m alembic upgrade head
+      - name: Seed demo orders & run API/cache tests against real PG + Redis
+        run: |
+          python -m app.seed
+          python -m pytest tests/test_api.py tests/test_rag_and_cache.py -v

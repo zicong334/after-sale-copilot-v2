@@ -1,0 +1,17 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.8.0
+SQLAlchemy>=2.0.30
+alembic>=1.13.0
+psycopg[binary]>=3.2.0
+pgvector>=0.3.2
+redis>=5.2.0
+PyYAML>=6.0.1
+httpx>=0.27.0
+numpy>=1.26.0
+rank-bm25>=0.2.2
+langgraph>=0.2.0
+pytest>=8.3.0
+# 可选：若本地部署 BGE 模型而非调用 OpenAI 兼容 Embedding/Rerank API，可安装：
+# sentence-transformers>=3.0.0
+# FlagEmbedding>=1.2.11

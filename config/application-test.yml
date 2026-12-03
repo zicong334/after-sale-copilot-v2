@@ -1,0 +1,31 @@
+# 测试环境配置（test）：独立测试库与离线密封模式，确保 CI 零外部 API 花费
+database:
+  url: "sqlite+pysqlite:///:memory:"
+  pool_size: 1
+  max_overflow: 0
+
+redis:
+  url: ""
+  key_prefix: "test:aftersale"
+
+llm:
+  provider: mock
+  model: deepseek-chat-stub
+  base_url: ""
+  api_key_env: ""
+  timeout_seconds: 10
+
+judge_llm:
+  # 测试环境同样显式采用异源模型名，校验异源约束
+  provider: mock
+  model: qwen-judge-stub
+  base_url: ""
+  api_key_env: ""
+  timeout_seconds: 10
+
+rag:
+  embedding_provider: local_stub
+  embedding_base_url: ""
+  embedding_api_key_env: ""
+  rerank_base_url: ""
+  rerank_api_key_env: ""
