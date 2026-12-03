@@ -1,11 +1,15 @@
-"""节点 3：售后判责 Agent（结合订单事实 + YAML 规则边界 + 召回条款，输出结构化结论）。"""
+"""节点 3：售后判责 Agent（规则引擎确定资格底线 + 召回条款证据 + 大模型润色解释，熔断降级时安全回退规则话术）。"""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from app.agent.state import AgentState
 from app.llm.client import ChatLLM
-from app.rule_engine import AfterSaleRuleEngine
+from app.llm.router import LLMDegradedError
+from app.rule_engine import AfterSaleRuleEngine, EligibilityResult
+
+logger = logging.getLogger(__name__)
 
 
 class JudgeNode:
@@ -19,6 +23,33 @@ class JudgeNode:
         if not docs:
             return "未命中直接政策条款"
         return "；".join(f"《{d['title']}》：{d['content']}" for d in docs[:3])
+
+    @staticmethod
+    def _deterministic_policy_reply(docs: list[dict[str, Any]]) -> str:
+        lines = [f"[{i}] {d['title']}：{d['content']}" for i, d in enumerate(docs[:3], start=1)]
+        return "根据店铺售后政策，为您解答如下：\n" + "\n".join(lines)
+
+    @staticmethod
+    def _deterministic_order_reply(
+        order: dict[str, Any],
+        elig: EligibilityResult,
+        docs: list[dict[str, Any]],
+    ) -> str:
+        clause_hint = f"参考政策《{docs[0]['title']}》：{docs[0]['content']}" if docs else ""
+        if elig.verdict == "ELIGIBLE":
+            return (
+                f"已核对您的订单 {order.get('order_id')}：{elig.reason}"
+                f"系统已为您生成售后审核建议单并提交人工审核（赔付需经人工坐席确认）。{clause_hint}"
+            )
+        if elig.verdict == "INELIGIBLE":
+            return (
+                f"已核对您的订单 {order.get('order_id')}：{elig.reason}"
+                f"暂不符合自助退换条件，如确有特殊情况可申请人工客服复核。{clause_hint}"
+            )
+        return (
+            f"已核对您的订单 {order.get('order_id')}：{elig.reason}"
+            f"已为您转交人工坐席进一步核实处理。{clause_hint}"
+        )
 
     def __call__(self, state: AgentState) -> dict[str, Any]:
         intent = str(state.get("intent") or "policy_qa")
@@ -53,17 +84,20 @@ class JudgeNode:
                 }
 
             if not self.llm.is_mock:
-                reply = self.llm.chat_text(
-                    system_prompt=(
-                        "你是专业的电商售后顾问。请严格依据下方店铺政策原文回答买家问题，"
-                        "保留关键天数与金额数字，禁止输出 RP-xx/LP-xx 内部编号，禁止承诺自动打款或保证到账时间。"
-                    ),
-                    user_prompt=f"买家提问：{state.get('user_input')}\n\n店铺政策依据：\n{evidence}",
-                    temperature=0.2,
-                )
+                try:
+                    reply = self.llm.chat_text(
+                        system_prompt=(
+                            "你是专业的电商售后顾问。请严格依据下方店铺政策原文回答买家问题，"
+                            "保留关键天数与金额数字，禁止输出 RP-xx/LP-xx 内部编号，禁止承诺自动打款或保证到账时间。"
+                        ),
+                        user_prompt=f"买家提问：{state.get('user_input')}\n\n店铺政策依据：\n{evidence}",
+                        temperature=0.2,
+                    )
+                except LLMDegradedError as exc:
+                    logger.warning("政策问答大模型已熔断降级，回退确定性政策原文回复: %s", exc)
+                    reply = self._deterministic_policy_reply(docs)
             else:
-                lines = [f"[{i}] {d['title']}：{d['content']}" for i, d in enumerate(docs[:3], start=1)]
-                reply = "根据店铺售后政策，为您解答如下：\n" + "\n".join(lines)
+                reply = self._deterministic_policy_reply(docs)
 
             return {
                 "verdict": "INFO_ONLY",
@@ -72,7 +106,7 @@ class JudgeNode:
                 "draft_reply": reply,
             }
 
-        # order_judge：已签收订单智能判责（确定性规则引擎给出资格底线 + 政策条款 + 大模型润色）
+        # order_judge：规则引擎确定资格底线 + 政策条款证据 + 大模型生成个性化解释
         order = dict(state.get("order") or {})
         reason = str(state.get("reason") or "七天无理由")
         elig = self.rule_engine.evaluate_return_eligibility(
@@ -84,38 +118,27 @@ class JudgeNode:
         )
 
         if not self.llm.is_mock:
-            reply = self.llm.chat_text(
-                system_prompt=(
-                    "你是电商售后判责助手。你必须严格服从给定的【系统规则初判结论】，不得推翻结论，"
-                    "也不得声称已自动退款打款（所有符合条件的退款均需提交人工审核）。禁止输出 RP-xx/LP-xx 内部代号。"
-                ),
-                user_prompt=(
-                    f"订单号：{order.get('order_id')}\n"
-                    f"诉求原因：{reason}\n"
-                    f"系统规则初判结论：{elig.verdict}\n"
-                    f"判责依据：{elig.reason}\n"
-                    f"参考政策条款：{evidence}\n"
-                    "请生成简明、有说服力的回复（包含关键天数/政策依据，若可退请明确提示将提交人工审核）。"
-                ),
-                temperature=0.2,
-            )
+            try:
+                reply = self.llm.chat_text(
+                    system_prompt=(
+                        "你是电商售后判责助手。你必须严格服从给定的【系统规则初判结论】，不得推翻结论，"
+                        "也不得声称已自动退款打款（所有符合条件的退款均需提交人工审核）。禁止输出 RP-xx/LP-xx 内部代号。"
+                    ),
+                    user_prompt=(
+                        f"订单号：{order.get('order_id')}\n"
+                        f"诉求原因：{reason}\n"
+                        f"系统规则初判结论：{elig.verdict}\n"
+                        f"判责依据：{elig.reason}\n"
+                        f"参考政策条款：{evidence}\n"
+                        "请生成简明、有说服力的回复（包含关键天数/政策依据，若可退请明确提示将提交人工审核）。"
+                    ),
+                    temperature=0.2,
+                )
+            except LLMDegradedError as exc:
+                logger.warning("订单判责大模型已熔断降级，回退确定性规则话术模板: %s", exc)
+                reply = self._deterministic_order_reply(order, elig, docs)
         else:
-            clause_hint = f"参考政策《{docs[0]['title']}》：{docs[0]['content']}" if docs else ""
-            if elig.verdict == "ELIGIBLE":
-                reply = (
-                    f"已核对您的订单 {order.get('order_id')}：{elig.reason}"
-                    f"系统已为您生成售后审核建议单并提交人工审核（赔付需经人工坐席确认）。{clause_hint}"
-                )
-            elif elig.verdict == "INELIGIBLE":
-                reply = (
-                    f"已核对您的订单 {order.get('order_id')}：{elig.reason}"
-                    f"暂不符合自助退换条件，如确有特殊情况可申请人工客服复核。{clause_hint}"
-                )
-            else:
-                reply = (
-                    f"已核对您的订单 {order.get('order_id')}：{elig.reason}"
-                    f"已为您转交人工坐席进一步核实处理。{clause_hint}"
-                )
+            reply = self._deterministic_order_reply(order, elig, docs)
 
         return {
             "verdict": elig.verdict,

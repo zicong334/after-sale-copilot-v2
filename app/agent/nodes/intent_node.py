@@ -1,6 +1,7 @@
 """节点 1：意图识别 + 槽位抽取 + YAML 规则引擎安全/风控初筛。"""
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -8,10 +9,16 @@ from app.agent.state import AgentState
 from app.llm.client import ChatLLM
 from app.rule_engine import AfterSaleRuleEngine
 
+logger = logging.getLogger(__name__)
+
 VALID_INTENTS: frozenset[str] = frozenset({"policy_qa", "order_judge", "handoff"})
 VALID_REASONS: frozenset[str] = frozenset(
     {"七天无理由", "质量问题", "错发漏发", "物流破损", "尺码不符"}
 )
+
+# 明确指向“当前这笔订单”的指代模式（配合退换词时应判为 order_judge，避免误归为泛政策问答）
+_ORDER_REF_RE = re.compile(r"(?:这单|这一单|这个订单|这笔订单|该订单|本订单|我的订单|\bORD-[A-Za-z0-9-]{2,}\b)", re.I)
+_ORDER_RETURN_TOPICS: tuple[str, ...] = ("退货", "退款", "换货", "退换", "售后", "能退", "可以退", "支持退")
 
 # 剥离否定语境（如“不是质量问题，只是不喜欢”），防止朴素子串误判把 7 天窗口放宽到 15 天
 _NEGATED_REASON_RE = re.compile(
@@ -163,13 +170,17 @@ class IntentNode:
             return "order_judge"
 
         has_order_action = any(kw in text for kw in _ORDER_ACTION_HINTS)
+        has_order_targeted_return = bool(_ORDER_REF_RE.search(text)) and any(
+            kw in text for kw in _ORDER_RETURN_TOPICS
+        )
         has_policy_question = any(kw in text for kw in _POLICY_QA_HINTS)
 
-        # 即使带了订单上下文，若仅咨询通用政策且未对当前订单提出退换/售后诉求，路由至 policy_qa
-        if has_policy_question and not has_order_action:
-            return "policy_qa"
-        if has_order_action:
+        # 明确指代当前订单询问退换资格（如“这单我能退货吗？”），路由至 order_judge
+        if has_order_action or has_order_targeted_return:
             return "order_judge"
+        # 即使带了订单上下文，若仅咨询通用政策且未对当前订单提出退换/售后诉求，路由至 policy_qa
+        if has_policy_question:
+            return "policy_qa"
 
         # 既无明确售后动作也无政策词时，若文本为疑问句且未显式指定售后原因，优先按咨询处理
         if not order.get("reason") and any(ch in text for ch in ("?", "？", "吗")):
@@ -242,8 +253,8 @@ class IntentNode:
                         "rule_hits": [],
                         "block_reason": "",
                     }
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("在线意图分类调用失败，已回退确定性兜底路由: %s", exc)
 
         offline_intent = self._classify_offline(text, order)
         return {

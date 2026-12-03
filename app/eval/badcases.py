@@ -1,4 +1,4 @@
-"""线上 Badcase 坏例回流隔离区工具（源自旧版 W12/R14 审计教训）。
+"""线上 Badcase 坏例回流隔离区工具。
 
 安全与治理铁律：
 1. 隔离区原则：回流样本一律写入 data/eval/drafts/（已加入 .gitignore），严禁直接篡改冻结评测集 eval_cases.json；

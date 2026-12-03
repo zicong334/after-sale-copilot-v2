@@ -56,11 +56,21 @@ class AppSettings:
     llm_base_url: str
     llm_api_key: str
     llm_timeout_seconds: int
+    fallback_llm_provider: str
+    fallback_llm_model: str
+    fallback_llm_base_url: str
+    fallback_llm_api_key: str
+    fallback_llm_timeout_seconds: int
     judge_provider: str
     judge_model: str
     judge_base_url: str
     judge_api_key: str
     judge_timeout_seconds: int
+    secondary_judge_provider: str
+    secondary_judge_model: str
+    secondary_judge_base_url: str
+    secondary_judge_api_key: str
+    secondary_judge_timeout_seconds: int
     embedding_provider: str
     embedding_model: str
     embedding_base_url: str
@@ -97,7 +107,9 @@ def load_settings(env: str | None = None, config_dir: Path = CONFIG_DIR) -> AppS
     db_cfg = merged.get("database", {})
     redis_cfg = merged.get("redis", {})
     llm_cfg = merged.get("llm", {})
+    fallback_cfg = merged.get("fallback_llm", {})
     judge_cfg = merged.get("judge_llm", {})
+    secondary_judge_cfg = merged.get("secondary_judge_llm", {})
     rag_cfg = merged.get("rag", {})
     cache_cfg = merged.get("cache", {})
 
@@ -120,11 +132,21 @@ def load_settings(env: str | None = None, config_dir: Path = CONFIG_DIR) -> AppS
         llm_base_url=str(llm_cfg.get("base_url") or ""),
         llm_api_key=_read_key(llm_cfg, "api_key_env"),
         llm_timeout_seconds=int(llm_cfg.get("timeout_seconds", 45)),
+        fallback_llm_provider=str(fallback_cfg.get("provider", "mock")),
+        fallback_llm_model=str(fallback_cfg.get("model") or ""),
+        fallback_llm_base_url=str(fallback_cfg.get("base_url") or ""),
+        fallback_llm_api_key=_read_key(fallback_cfg, "api_key_env"),
+        fallback_llm_timeout_seconds=int(fallback_cfg.get("timeout_seconds", 45)),
         judge_provider=str(judge_cfg.get("provider", "mock")),
         judge_model=str(judge_cfg.get("model", "qwen-plus")),
         judge_base_url=str(judge_cfg.get("base_url") or ""),
         judge_api_key=_read_key(judge_cfg, "api_key_env"),
         judge_timeout_seconds=int(judge_cfg.get("timeout_seconds", 45)),
+        secondary_judge_provider=str(secondary_judge_cfg.get("provider", "mock")),
+        secondary_judge_model=str(secondary_judge_cfg.get("model") or ""),
+        secondary_judge_base_url=str(secondary_judge_cfg.get("base_url") or ""),
+        secondary_judge_api_key=_read_key(secondary_judge_cfg, "api_key_env"),
+        secondary_judge_timeout_seconds=int(secondary_judge_cfg.get("timeout_seconds", 45)),
         embedding_provider=str(rag_cfg.get("embedding_provider", "local_stub")),
         embedding_model=str(rag_cfg.get("embedding_model", "BAAI/bge-m3")),
         embedding_base_url=str(rag_cfg.get("embedding_base_url") or ""),

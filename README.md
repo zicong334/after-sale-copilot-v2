@@ -2,17 +2,17 @@
 
 面向电商售后场景的企业级大模型应用后端与演示系统：**清晰的核心售后状态流转 + 仅在“已签收协商判责”环节介入的大模型工作流（BGE 混合 RAG + YAML 规则引擎 + 模块化 LangGraph 5 节点 + 反幻觉异源 LLM-as-a-Judge 评测 + 轻量 RBAC/PII/熔断护栏 + 双页演示前端）**。
 
-> 项目阶段进展与可复算测试/评测台账见 **[progress.md](./progress.md)**；架构评审与业务主流程图见 **[docs/](./docs/)**。
+> 项目阶段进展与可复算测试/评测台账见 **[progress.md](./progress.md)**。
 
-## 1. 核心架构与精简原则
+## 1. 核心架构与设计原则
 
-本版本在保留旧版经 4 轮安全审计验证的高价值护栏（PII 脱敏防撞号、RBAC 角色防自审、指数退避熔断容灾、坏例脱敏隔离回流）的基础上，彻底去除了旧版中的玩具选型与冗余代码债：
+本项目聚焦电商售后核心链路，严格区分**确定性规则底线**与**大模型语义理解/证据解释**：
 - **统一企业级底座**：业务数据与向量存储统一使用 **PostgreSQL 16 + pgvector**（配 Alembic 双向迁移），缓存使用 **Redis 7**。
 - **标准大模型 RAG**：**BGE Embedding**（`BAAI/bge-m3` / OpenAI 兼容接口）+ **BM25** 混合召回 + **RRF 融合** + **BGE Reranker** 精排，搭配口语同义 Query 改写与域外单字噪声过滤。
-- **可维护架构**：彻底取消超大闭包，将 LangGraph 编排拆分为 `app/agent/nodes/` 下 5 个独立可单步 Debug 的节点模块；将千行正则重构为声明式 **YAML 规则引擎**（`config/rules.yaml`）。
+- **规则定底线 + 模块化工作流**：LangGraph 拆分为 `app/agent/nodes/` 下 5 个独立可单步 Debug 的非闭包节点——非结构化口语理解、否定语境消歧与多条款证据解释由大模型驱动；时效、高客单价与特殊品类的资格底线由声明式 **YAML 规则引擎**（`config/rules.yaml`）确定性兜底，`VerifyNode` 执行全结论一致性与合规复核。
 - **异源反幻觉评测闭环**：`app/eval/judge.py` 强制同族模型异源校验 + 参考条款原文锚定（Reference-Based）+ 4 维 Rubric 确定性权重算分 + 灰区/冲突双裁与人工复核标记；`data/eval/eval_cases.json` 采用测试金字塔分层（12 条 CI 冒烟 + 46 条边界回归，共 58 条），配套 `judge_calibration.json` 支持 Cohen's Kappa 人工校准；北极星指标涵盖意图准确率、诉求槽位准确率、4×4 意图混淆矩阵、高危召回率（`blocked_recall` / `handoff_recall`）、条款 Recall@K、判责准确率、幻觉拦截率与 P95 延迟。
-- **生产级安全与稳定性护栏**：`app/pii.py`（出网前脱敏、展示前还原、防同形字面量撞号）、`app/security.py`（HS256 JWT + buyer/agent RBAC 角色隔离）、`app/llm/router.py`（主备热备 + 指数退避熔断器，401/403 不误熔断）、`app/eval/badcases.py`（脱敏回流至隔离草稿区）。
-- **四环境配置隔离**：通过 `config/application.yml` + `application-{dev,test,uat,prod}.yml` 严格隔离四套环境的数据库、Redis 与模型密钥。
+- **生产级安全与稳定性护栏**：`app/pii.py`（出网与审计落库前脱敏、展示前还原、防同形占位符撞号与全角括号容错）、`app/security.py`（HS256 JWT + buyer/agent RBAC 角色与租户隔离、uat/prod 密钥 Fail-Fast）、`app/llm/router.py`（线程安全三档热备 + 单探针半开指数退避熔断器，降级安全回退规则话术）、`app/eval/badcases.py`（脱敏回流至隔离草稿区）。
+- **四环境配置隔离**：通过 `config/application.yml` + `application-{dev,test,uat,prod}.yml` 严格隔离四套环境的数据库、Redis、主备业务模型与主/仲裁裁判模型密钥。
 
 ## 2. 目录结构
 
@@ -72,7 +72,7 @@ serve.bat
 docker compose up -d postgres redis prometheus alertmanager
 APP_ENV=dev alembic upgrade head
 APP_ENV=dev python -m app.seed
-APP_ENV=dev uvicorn app.main:app --reload --port 8000
+APP_ENV=dev uvicorn app.main:create_app --factory --reload --port 8000
 ```
 
 ### 3.3 核心业务接口一览

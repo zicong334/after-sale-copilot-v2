@@ -129,7 +129,7 @@ class LocalHeuristicReranker:
 
 
 def build_reranker(settings: AppSettings) -> Reranker:
-    if settings.rerank_base_url:
+    if settings.rerank_base_url and settings.rerank_api_key:
         return OpenAICompatibleBGEReranker(
             model_name=settings.rerank_model,
             base_url=settings.rerank_base_url,

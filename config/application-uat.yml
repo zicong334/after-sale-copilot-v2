@@ -15,11 +15,25 @@ llm:
   api_key_env: UAT_LLM_API_KEY
   timeout_seconds: 45
 
+fallback_llm:
+  provider: openai_compatible
+  model: qwen-turbo
+  base_url: ${UAT_FALLBACK_LLM_BASE_URL}
+  api_key_env: UAT_FALLBACK_LLM_API_KEY
+  timeout_seconds: 45
+
 judge_llm:
   provider: openai_compatible
   model: gpt-4o-mini
   base_url: ${UAT_JUDGE_BASE_URL}
   api_key_env: UAT_JUDGE_API_KEY
+  timeout_seconds: 45
+
+secondary_judge_llm:
+  provider: openai_compatible
+  model: qwen-plus
+  base_url: ${UAT_SECONDARY_JUDGE_BASE_URL}
+  api_key_env: UAT_SECONDARY_JUDGE_API_KEY
   timeout_seconds: 45
 
 rag:

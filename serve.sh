@@ -16,4 +16,4 @@ echo "[serve] APP_ENV=$APP_ENV"
 "$PY" -m app.seed
 echo "[serve] Buyer UI : http://127.0.0.1:8000/"
 echo "[serve] Agent UI : http://127.0.0.1:8000/agent.html"
-exec "$PY" -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 60
+exec "$PY" -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 60

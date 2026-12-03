@@ -11,7 +11,14 @@ from typing import Any
 from app.agent.workflow import AfterSaleWorkflow
 from app.eval.judge import HeterogeneousLLMJudge
 from app.eval.metrics import CaseEvalResult, NorthStarMetrics, compute_north_star_metrics
-from app.llm.client import ChatLLM, build_judge_llm, build_target_llm
+from app.llm.client import (
+    ChatLLM,
+    build_fallback_llm,
+    build_judge_llm,
+    build_secondary_judge_llm,
+    build_target_llm,
+)
+from app.llm.router import FailoverChatLLM
 from app.rag.embedder import build_embedder
 from app.rag.hybrid_retriever import HybridPolicyRetriever, parse_policy_markdown
 from app.rag.reranker import build_reranker
@@ -65,13 +72,22 @@ def run_evaluation(
     retriever.index_docs(parse_policy_markdown(PROJECT_ROOT / "data" / "policies"))
     docs_map = retriever.docs_map()
 
-    target_llm = build_target_llm(cfg)
+    raw_target_llm = build_target_llm(cfg)
+    fallback_llm = build_fallback_llm(cfg)
+    target_llm: ChatLLM = (
+        FailoverChatLLM(primary=raw_target_llm, fallback=fallback_llm)
+        if fallback_llm is not None
+        else raw_target_llm
+    )
     judge_llm = build_judge_llm(cfg)
+    resolved_secondary = (
+        secondary_judge_llm if secondary_judge_llm is not None else build_secondary_judge_llm(cfg)
+    )
     workflow = AfterSaleWorkflow(rule_engine=rule_engine, retriever=retriever, llm=target_llm)
     judge = HeterogeneousLLMJudge(
         target_model=target_llm.model_name,
         judge_llm=judge_llm,
-        secondary_judge_llm=secondary_judge_llm,
+        secondary_judge_llm=resolved_secondary,
     )
 
     eval_file = cases_path or (PROJECT_ROOT / "data" / "eval" / "eval_cases.json")

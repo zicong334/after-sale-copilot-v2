@@ -1,4 +1,4 @@
-"""BGE 语义向量化模块（彻底替代传统 TF-IDF + SVD 降维算法）。
+"""BGE 语义向量化模块（支持 OpenAI 兼容 Serving API、本地 SentenceTransformer 与离线测试替身）。
 
 支持三种运行模式：
 1. ``openai_compatible``（推荐生产方案）：调用部署好的 BGE Embedding 服务（如 BAAI/bge-m3 via vLLM/Xinference/硅基流动）；
@@ -116,8 +116,8 @@ class DeterministicTestEmbedder:
 
 
 def build_embedder(settings: AppSettings) -> Embedder:
-    """按当前环境配置构建 BGE Embedder。"""
-    if settings.embedding_provider == "openai_compatible" and settings.embedding_base_url:
+    """按当前环境配置构建 BGE Embedder（在线服务需配置 URL 与 API Key，未配 Key 时优雅回退本地模式）。"""
+    if settings.embedding_provider == "openai_compatible" and settings.embedding_base_url and settings.embedding_api_key:
         return OpenAICompatibleBGEEmbedder(
             model_name=settings.embedding_model,
             base_url=settings.embedding_base_url,

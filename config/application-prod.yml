@@ -18,11 +18,25 @@ llm:
   api_key_env: PROD_LLM_API_KEY
   timeout_seconds: 50
 
+fallback_llm:
+  provider: openai_compatible
+  model: qwen-plus
+  base_url: ${PROD_FALLBACK_LLM_BASE_URL}
+  api_key_env: PROD_FALLBACK_LLM_API_KEY
+  timeout_seconds: 50
+
 judge_llm:
   provider: openai_compatible
   model: gpt-4o
   base_url: ${PROD_JUDGE_BASE_URL}
   api_key_env: PROD_JUDGE_API_KEY
+  timeout_seconds: 50
+
+secondary_judge_llm:
+  provider: openai_compatible
+  model: claude-3-5-sonnet-latest
+  base_url: ${PROD_SECONDARY_JUDGE_BASE_URL}
+  api_key_env: PROD_SECONDARY_JUDGE_API_KEY
   timeout_seconds: 50
 
 rag:

@@ -1,4 +1,4 @@
-"""YAML 声明式规则引擎测试（取代旧版千行正则）。"""
+"""YAML 声明式规则引擎测试。"""
 from __future__ import annotations
 
 from app.rule_engine import AfterSaleRuleEngine

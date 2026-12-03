@@ -1,19 +1,26 @@
-"""大模型主备热备与指数退避熔断网关（源自旧版 W10/R12 审计成果，精简适配 v2 ChatLLM）。
+"""大模型主备热备与指数退避熔断网关。
 
 设计要点：
-1. 三档容灾：primary（主模型）-> fallback（备胎异源模型）-> degraded（MockChatClient 规则兜底）；
-2. 精确熔断判定：仅对 5xx / 429 / 超时 / 网络异常计入熔断；401 / 402 / 403 等鉴权或余额配置错误直接上抛，不隐藏故障；
-3. 指数退避恢复：closed -> open（连续 N 次失败）-> half-open（放行探针）；若探针失败则冷却翻倍（上限 max_recovery_timeout），防止下游长期故障时反复撞满超时。
+1. 三档容灾：primary（主模型）-> fallback（异源热备模型）-> degraded（显式降级异常或确定性规则兜底）；
+2. 精确熔断判定：仅对 5xx / 429 / 超时 / 网络异常计入熔断；401 / 402 / 403 等鉴权或余额配置错误直接上抛；
+3. 并发安全与单探针防惊群：通过 threading.Lock 保护全部状态转移，HALF_OPEN 状态下同时仅放行 1 个探针请求；
+4. 有界内存：transitions 与 failover_events 均使用固定容量 deque，避免长跑服务内存泄漏。
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
+import threading
 import time
 from typing import Any, Callable
 
 import httpx
 
-from app.llm.client import ChatLLM, MockChatClient
+from app.llm.client import ChatLLM
+
+
+class LLMDegradedError(RuntimeError):
+    """主备在线模型均熔断或不可用时抛出，通知上层节点平滑切换至确定性规则话术模板。"""
 
 
 def is_circuit_failure(exc: BaseException) -> bool:
@@ -30,7 +37,7 @@ def is_circuit_failure(exc: BaseException) -> bool:
 
 
 class CircuitBreaker:
-    """三态熔断器（closed / open / half-open），半开失败支持指数退避。"""
+    """线程安全的三态熔断器（closed / open / half-open），半开仅放行单探针并支持失败指数退避。"""
 
     CLOSED = "closed"
     OPEN = "open"
@@ -43,6 +50,7 @@ class CircuitBreaker:
         failure_threshold: int = 3,
         recovery_timeout: float = 30.0,
         max_recovery_timeout: float = 300.0,
+        max_transitions: int = 200,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.name = name
@@ -51,58 +59,76 @@ class CircuitBreaker:
         self.max_recovery_timeout = max(float(max_recovery_timeout), float(recovery_timeout))
         self._current_recovery_timeout = float(recovery_timeout)
         self._clock = clock
+        self._lock = threading.Lock()
         self._state = self.CLOSED
         self._failure_count = 0
         self._opened_at: float | None = None
-        self.transitions: list[dict[str, Any]] = []
+        self._probe_in_flight = False
+        self.transitions: deque[dict[str, Any]] = deque(maxlen=max_transitions)
 
     @property
     def state(self) -> str:
-        return self._state
+        with self._lock:
+            return self._state
 
     @property
     def failure_count(self) -> int:
-        return self._failure_count
+        with self._lock:
+            return self._failure_count
 
     @property
     def current_recovery_timeout(self) -> float:
-        return self._current_recovery_timeout
+        with self._lock:
+            return self._current_recovery_timeout
 
     def allow_request(self) -> bool:
-        if self._state == self.CLOSED:
-            return True
-        if self._state == self.OPEN:
-            elapsed = max(0.0, self._clock() - (self._opened_at or 0.0))
-            if elapsed < self._current_recovery_timeout:
+        with self._lock:
+            if self._state == self.CLOSED:
+                return True
+            if self._state == self.OPEN:
+                elapsed = max(0.0, self._clock() - (self._opened_at or 0.0))
+                if elapsed < self._current_recovery_timeout:
+                    return False
+                self._transition_locked(
+                    self.HALF_OPEN,
+                    f"冷却满 {self._current_recovery_timeout:.0f}s，转半开单探针试探",
+                )
+                self._probe_in_flight = True
+                return True
+            # HALF_OPEN：严格限制单探针，防止并发惊群压垮刚恢复的下游模型
+            if self._probe_in_flight:
                 return False
-            self._transition(self.HALF_OPEN, f"冷却满 {self._current_recovery_timeout:.0f}s，转半开探测")
+            self._probe_in_flight = True
             return True
-        return True
 
     def record_success(self) -> None:
-        self._failure_count = 0
-        if self._state == self.HALF_OPEN:
-            self._current_recovery_timeout = self.recovery_timeout
-            self._transition(self.CLOSED, "半开探针成功，恢复闭合")
+        with self._lock:
+            self._failure_count = 0
+            self._probe_in_flight = False
+            if self._state == self.HALF_OPEN:
+                self._current_recovery_timeout = self.recovery_timeout
+                self._transition_locked(self.CLOSED, "半开探针成功，恢复闭合")
 
     def record_failure(self, reason: str = "") -> None:
-        if self._state == self.HALF_OPEN:
-            self._failure_count = self.failure_threshold
-            self._current_recovery_timeout = min(self.max_recovery_timeout, self._current_recovery_timeout * 2.0)
-            self._opened_at = self._clock()
-            self._transition(
-                self.OPEN,
-                f"半开探针失败({reason})，冷却翻倍至 {self._current_recovery_timeout:.0f}s",
-            )
-            return
-        if self._state == self.OPEN:
-            return
-        self._failure_count += 1
-        if self._failure_count >= self.failure_threshold:
-            self._opened_at = self._clock()
-            self._transition(self.OPEN, f"连续 {self._failure_count} 次熔断失败({reason})")
+        with self._lock:
+            self._probe_in_flight = False
+            if self._state == self.HALF_OPEN:
+                self._failure_count = self.failure_threshold
+                self._current_recovery_timeout = min(self.max_recovery_timeout, self._current_recovery_timeout * 2.0)
+                self._opened_at = self._clock()
+                self._transition_locked(
+                    self.OPEN,
+                    f"半开探针失败({reason})，冷却翻倍至 {self._current_recovery_timeout:.0f}s",
+                )
+                return
+            if self._state == self.OPEN:
+                return
+            self._failure_count += 1
+            if self._failure_count >= self.failure_threshold:
+                self._opened_at = self._clock()
+                self._transition_locked(self.OPEN, f"连续 {self._failure_count} 次熔断失败({reason})")
 
-    def _transition(self, to_state: str, reason: str) -> None:
+    def _transition_locked(self, to_state: str, reason: str) -> None:
         self.transitions.append({"from": self._state, "to": to_state, "reason": reason})
         self._state = to_state
 
@@ -115,7 +141,7 @@ class FailoverEvent:
 
 
 class FailoverChatLLM:
-    """三档容灾 ChatLLM：primary -> fallback -> degraded（离线规则兜底）。"""
+    """三档容灾 ChatLLM：primary -> fallback -> degraded（抛 LLMDegradedError 交由上层走规则模板，或调用自定义兜底）。"""
 
     def __init__(
         self,
@@ -125,13 +151,15 @@ class FailoverChatLLM:
         degraded: ChatLLM | None = None,
         primary_breaker: CircuitBreaker | None = None,
         fallback_breaker: CircuitBreaker | None = None,
+        max_events: int = 200,
     ) -> None:
         self.primary = primary
         self.fallback = fallback
-        self.degraded = degraded or MockChatClient(model_name=f"{primary.model_name}-degraded")
+        self.degraded = degraded
         self.primary_breaker = primary_breaker or CircuitBreaker(name="primary")
         self.fallback_breaker = fallback_breaker or CircuitBreaker(name="fallback")
-        self.failover_events: list[FailoverEvent] = []
+        self._event_lock = threading.Lock()
+        self.failover_events: deque[FailoverEvent] = deque(maxlen=max_events)
         self.last_tier: str = "primary"
 
     @property
@@ -141,6 +169,10 @@ class FailoverChatLLM:
     @property
     def is_mock(self) -> bool:
         return self.primary.is_mock and (self.fallback is None or self.fallback.is_mock)
+
+    def _record_event(self, from_tier: str, to_tier: str, reason: str) -> None:
+        with self._event_lock:
+            self.failover_events.append(FailoverEvent(from_tier, to_tier, reason))
 
     def _invoke(self, method: str, **kwargs: Any) -> Any:
         # 1. 主模型
@@ -154,28 +186,31 @@ class FailoverChatLLM:
                 if not is_circuit_failure(exc):
                     raise
                 self.primary_breaker.record_failure(type(exc).__name__)
-                self.failover_events.append(FailoverEvent("primary", "fallback", str(exc)))
+                self._record_event("primary", "fallback" if self.fallback is not None else "degraded", str(exc))
         else:
-            self.failover_events.append(FailoverEvent("primary", "fallback", "primary_breaker_open"))
+            self._record_event("primary", "fallback" if self.fallback is not None else "degraded", "primary_breaker_open")
 
-        # 2. 备胎模型
-        if self.fallback is not None and self.fallback_breaker.allow_request():
-            try:
-                result = getattr(self.fallback, method)(**kwargs)
-                self.fallback_breaker.record_success()
-                self.last_tier = "fallback"
-                return result
-            except Exception as exc:
-                if not is_circuit_failure(exc):
-                    raise
-                self.fallback_breaker.record_failure(type(exc).__name__)
-                self.failover_events.append(FailoverEvent("fallback", "degraded", str(exc)))
-        elif self.fallback is not None:
-            self.failover_events.append(FailoverEvent("fallback", "degraded", "fallback_breaker_open"))
+        # 2. 异源热备模型
+        if self.fallback is not None:
+            if self.fallback_breaker.allow_request():
+                try:
+                    result = getattr(self.fallback, method)(**kwargs)
+                    self.fallback_breaker.record_success()
+                    self.last_tier = "fallback"
+                    return result
+                except Exception as exc:
+                    if not is_circuit_failure(exc):
+                        raise
+                    self.fallback_breaker.record_failure(type(exc).__name__)
+                    self._record_event("fallback", "degraded", str(exc))
+            else:
+                self._record_event("fallback", "degraded", "fallback_breaker_open")
 
-        # 3. 确定性降级兜底
+        # 3. 降级模式：优先由上层节点捕获 LLMDegradedError 回退确定性规则话术，绝不原样吐 Prompt
         self.last_tier = "degraded"
-        return getattr(self.degraded, method)(**kwargs)
+        if self.degraded is not None:
+            return getattr(self.degraded, method)(**kwargs)
+        raise LLMDegradedError("主备在线大模型均不可用，已触发确定性规则话术降级。")
 
     def chat_text(self, *, system_prompt: str, user_prompt: str, temperature: float = 0.2) -> str:
         return str(self._invoke("chat_text", system_prompt=system_prompt, user_prompt=user_prompt, temperature=temperature))

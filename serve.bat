@@ -27,4 +27,4 @@ if errorlevel 1 exit /b 1
 echo [serve] Starting After-Sale Copilot v2 at http://127.0.0.1:8000 ...
 echo [serve] Buyer UI : http://127.0.0.1:8000/
 echo [serve] Agent UI : http://127.0.0.1:8000/agent.html
-"%PY%" -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 60
+"%PY%" -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 60

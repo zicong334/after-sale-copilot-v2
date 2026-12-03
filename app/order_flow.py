@@ -1,6 +1,6 @@
 """核心后端订单售后状态机（清晰区分确定性后端流程与大模型介入环节）。
 
-主流程（与 02_新版核心业务主流程图与模块裁剪方案.md 严格一致）：
+主流程：
 1. 买家发起售后 -> 校验订单归属 -> 创建售后单 (PENDING)
 2. 按订单物流状态分流：
    - PAID（待发货）    -> 后端直接拦截仓库发货 -> 转人工极速退款审核 (PENDING_REVIEW)，不调大模型
@@ -16,12 +16,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import AfterSaleTicket, Order, utc_now
 from app.rule_engine import AfterSaleRuleEngine
 
 TERMINAL_TICKET_STATUSES = {"APPROVED", "REJECTED", "CANCELLED"}
+REOPEN_ALLOWED_STATUSES = {"CANCELLED", "REJECTED", "REJECTED_BY_POLICY"}
 
 
 @dataclass
@@ -46,10 +48,21 @@ def initiate_after_sale(
     rule_engine: AfterSaleRuleEngine,
     ai_judge_fn: Callable[[Order, str, str], dict[str, Any]],
 ) -> FlowOutcome:
-    """买家发起售后主入口。"""
+    """买家发起售后主入口（内置同订单防重复活跃售后单幂等护栏）。"""
     order = session.get(Order, order_id)
     if order is None or order.customer_id != customer_id:
         raise ValueError("订单不存在或无权操作该订单")
+
+    existing = session.execute(
+        select(AfterSaleTicket)
+        .where(AfterSaleTicket.order_id == order.order_id)
+        .where(AfterSaleTicket.status.notin_(REOPEN_ALLOWED_STATUSES))
+        .limit(1)
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise ValueError(
+            f"订单 {order.order_id} 已存在状态为 {existing.status} 的售后单({existing.ticket_id})，请勿重复提交"
+        )
 
     ticket = AfterSaleTicket(
         order_id=order.order_id,

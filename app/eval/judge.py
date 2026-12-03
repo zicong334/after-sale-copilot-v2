@@ -297,9 +297,11 @@ class HeterogeneousLLMJudge:
                     not hard_failures
                     and p_score >= self.pass_threshold
                     and s_score >= self.pass_threshold
-                    and min(p_score, s_score) > GRAY_ZONE_HIGH
+                    and min(p_score, s_score) >= GRAY_ZONE_HIGH
+                    and max(p_score, s_score) > GRAY_ZONE_HIGH
                 ):
                     needs_review = False
+                    reasons.clear()
             else:
                 reasons.append("SECONDARY_JUDGE_PARSE_ERROR")
                 final_score = 0.0

@@ -1,9 +1,10 @@
-"""PII 脱敏管道（从旧版 W7/B3 审计成果精简迁移）：出网前 mask，展示前 restore。
+"""PII 脱敏管道：出网前与审计落库前 mask，对客展示前按轮次 restore。
 
 核心约束：
 1. 单一事实源：PII 正则直接从 AfterSaleRuleEngine (config/rules.yaml) 派生，避免多处定义口径分叉；
-2. B3 同形字面量防撞号：若用户输入原文里原本就有 "[PHONE_1]" 字样，发号时自动跳过，避免还原改写原文；
-3. 内存态映射：mapping 仅在单轮请求内存存活，绝不落库、不跨用户共享。
+2. 同形字面量防撞号：若用户输入原文中原本就有 "[PHONE_1]" 字样，发号时自动跳过，避免还原改写原文；
+3. 括号变体容错还原：兼容外部大模型偶发把 "[ORDER_1]" 改写为全角 "【ORDER_1】" 的场景；
+4. 内存态映射：mapping 仅在单轮请求内存存活，绝不落库、不跨用户共享。
 """
 from __future__ import annotations
 
@@ -14,10 +15,12 @@ from app.llm.client import ChatLLM
 from app.rule_engine import AfterSaleRuleEngine
 
 _PLACEHOLDER_RE = re.compile(r"\[([A-Z_]+)_(\d+)\]")
+# 兼容大模型回复中偶发将半角方括号转为全角中文方括号的情况（如 【ORDER_1】）
+_RESTORE_RE = re.compile(r"[\[\u3010]([A-Z_]+)_(\d+)[\]\u3011]")
 
 _KIND_MAP: dict[str, str] = {
-    "phone": "PHONE",
     "id_card": "ID",
+    "phone": "PHONE",
     "order_id": "ORDER",
 }
 
@@ -37,7 +40,7 @@ class PIIMasker:
         self._reserved: set[str] = set()
 
     def mask(self, text: str) -> str:
-        """将文本中的手机号 / 身份证 / 订单号替换为占位符；无 PII 时原样返回。"""
+        """将文本中的身份证 / 手机号 / 订单号替换为占位符；无 PII 时原样返回。"""
         body = str(text or "")
         if not body:
             return body
@@ -48,11 +51,16 @@ class PIIMasker:
         return body
 
     def restore(self, text: str) -> str:
-        """将本轮分配的占位符还原为原文；未分配的占位符原样保留。"""
+        """将本轮分配的占位符（含半角/全角括号变体）还原为原文；未分配的占位符原样保留。"""
         body = str(text or "")
         if not body or not self.mapping:
             return body
-        return _PLACEHOLDER_RE.sub(lambda m: self.mapping.get(m.group(0), m.group(0)), body)
+
+        def _replace(match: re.Match[str]) -> str:
+            canonical = f"[{match.group(1)}_{match.group(2)}]"
+            return self.mapping.get(canonical, match.group(0))
+
+        return _RESTORE_RE.sub(_replace, body)
 
     def has_pii(self) -> bool:
         return bool(self.mapping)

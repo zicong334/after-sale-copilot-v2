@@ -1,8 +1,8 @@
-"""轻量接入安全与 RBAC 角色隔离（源自旧版 W8/A1 审计成果，纯标准库实现 HS256 JWT）。
+"""轻量接入安全与 RBAC 角色/租户隔离（基于标准库实现 HS256 JWT）。
 
 权限原则：
-1. 角色分离：buyer（买家）仅可操作本人订单与售后单；agent（坐席/审核员）可查看全店工单、执行审核批准/驳回与热更新知识库；
-2. 环境隔离：prod / uat 环境默认强制开启 AUTH_MODE=enforce；dev / test 环境默认 optional（携带 Bearer Token 时始终强校验，可通过 AUTH_MODE=enforce 强制拦截匿名请求）；
+1. 角色与租户分离：buyer（买家）仅可操作同租户下的本人订单与售后单；agent（坐席）可查看同租户工单、执行审核批准/驳回与热更新知识库；
+2. 环境隔离与 Fail-Fast：uat / prod 环境默认强制开启 AUTH_MODE=enforce，且缺失或使用开发缺省 JWT_SECRET 时直接拒绝启动；
 3. 零外部依赖：基于 Python 标准库 hmac + hashlib + base64 实现 HS256 签名校验。
 """
 from __future__ import annotations
@@ -15,7 +15,6 @@ import json
 import logging
 import os
 import time
-from typing import Any
 
 from fastapi import Header, HTTPException
 
@@ -27,12 +26,13 @@ DEV_JWT_SECRET = "dev-v2-insecure-jwt-secret-change-me"
 _SECRET_WARNED = False
 
 VALID_ROLES: frozenset[str] = frozenset({"buyer", "agent"})
+STRICT_SECRET_ENVS: frozenset[str] = frozenset({"uat", "prod"})
 
-# 演示账号（仅用于 dev/test 环境前端一键切换演示；prod 必须对接真实认证中心）
+# 演示账号（仅用于 dev/test 环境前端一键切换演示；uat/prod 禁用演示签发接口）
 DEMO_ACCOUNTS: dict[str, dict[str, str]] = {
-    "buyer-1": {"role": "buyer", "display_name": "演示买家-林女士"},
-    "buyer-2": {"role": "buyer", "display_name": "演示买家-陈先生"},
-    "agent-01": {"role": "agent", "display_name": "售后坐席-工号01"},
+    "buyer-1": {"role": "buyer", "display_name": "演示买家-林女士", "tenant_id": "default"},
+    "buyer-2": {"role": "buyer", "display_name": "演示买家-陈先生", "tenant_id": "default"},
+    "agent-01": {"role": "agent", "display_name": "售后坐席-工号01", "tenant_id": "default"},
 }
 
 
@@ -45,14 +45,28 @@ def _b64d(text: str) -> bytes:
     return base64.urlsafe_b64decode((text + pad).encode("ascii"))
 
 
-def jwt_secret() -> bytes:
+def validate_security_config(app_env: str) -> None:
+    """启动期强校验：uat / prod 必须通过环境变量注入高强度 JWT_SECRET，禁止静默回退到开发密钥。"""
+    if app_env not in STRICT_SECRET_ENVS:
+        return
+    secret = (os.environ.get("JWT_SECRET") or "").strip()
+    if not secret or secret == DEV_JWT_SECRET or len(secret) < 16:
+        raise RuntimeError(
+            f"安全配置校验失败：运行环境 APP_ENV={app_env!r} 必须通过环境变量注入长度 >= 16 且非默认值的 JWT_SECRET。"
+        )
+
+
+def jwt_secret(app_env: str = "dev") -> bytes:
     global _SECRET_WARNED
-    secret = os.environ.get("JWT_SECRET")
+    if app_env in STRICT_SECRET_ENVS:
+        validate_security_config(app_env)
+        return os.environ["JWT_SECRET"].strip().encode("utf-8")
+    secret = (os.environ.get("JWT_SECRET") or "").strip()
     if secret:
         return secret.encode("utf-8")
     if not _SECRET_WARNED:
         _SECRET_WARNED = True
-        logger.warning("JWT_SECRET 未配置，当前使用开发缺省密钥（生产环境必须通过环境变量注入）。")
+        logger.warning("JWT_SECRET 未配置，当前 dev/test 环境使用开发缺省密钥；uat/prod 必须注入独立强密钥。")
     return DEV_JWT_SECRET.encode("utf-8")
 
 
@@ -62,7 +76,7 @@ def is_auth_enforced(app_env: str) -> bool:
         return True
     if override == "optional":
         return False
-    return app_env in {"uat", "prod"}
+    return app_env in STRICT_SECRET_ENVS
 
 
 @dataclass(frozen=True)
@@ -79,6 +93,7 @@ def create_access_token(
     tenant_id: str = "default",
     ttl_seconds: int = DEFAULT_JWT_TTL_SECONDS,
     now: int | None = None,
+    app_env: str = "dev",
 ) -> str:
     if role not in VALID_ROLES:
         raise ValueError(f"不支持的角色: {role!r}")
@@ -94,11 +109,11 @@ def create_access_token(
     h_seg = _b64e(json.dumps(header, separators=(",", ":")).encode("utf-8"))
     p_seg = _b64e(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     signing_input = f"{h_seg}.{p_seg}".encode("ascii")
-    sig = hmac.new(jwt_secret(), signing_input, hashlib.sha256).digest()
+    sig = hmac.new(jwt_secret(app_env), signing_input, hashlib.sha256).digest()
     return f"{h_seg}.{p_seg}.{_b64e(sig)}"
 
 
-def decode_access_token(token: str, *, now: int | None = None) -> Identity:
+def decode_access_token(token: str, *, now: int | None = None, app_env: str = "dev") -> Identity:
     parts = str(token or "").split(".")
     if len(parts) != 3:
         raise HTTPException(status_code=401, detail="无效的访问令牌格式")
@@ -113,7 +128,7 @@ def decode_access_token(token: str, *, now: int | None = None) -> Identity:
     if header.get("alg") != JWT_ALG:
         raise HTTPException(status_code=401, detail="不支持的令牌签名算法")
 
-    expected_sig = hmac.new(jwt_secret(), f"{h_seg}.{p_seg}".encode("ascii"), hashlib.sha256).digest()
+    expected_sig = hmac.new(jwt_secret(app_env), f"{h_seg}.{p_seg}".encode("ascii"), hashlib.sha256).digest()
     if not hmac.compare_digest(sig, expected_sig):
         raise HTTPException(status_code=401, detail="访问令牌签名校验失败")
 
@@ -136,7 +151,7 @@ def resolve_identity(authorization: str | None, *, app_env: str) -> Identity | N
     if raw:
         if not raw.lower().startswith("bearer "):
             raise HTTPException(status_code=401, detail="Authorization 头必须采用 Bearer Token 格式")
-        return decode_access_token(raw[7:].strip())
+        return decode_access_token(raw[7:].strip(), app_env=app_env)
     if is_auth_enforced(app_env):
         raise HTTPException(status_code=401, detail="缺少身份认证令牌（Authorization: Bearer ...）")
     return None
@@ -150,8 +165,16 @@ def assert_customer_scope(identity: Identity | None, target_customer_id: str) ->
         raise HTTPException(status_code=403, detail="无权操作其他买家的订单或售后单")
 
 
+def assert_tenant_scope(identity: Identity | None, target_tenant_id: str) -> None:
+    """防止携带令牌的请求通过伪造 tenant_id 参数跨租户读写缓存或重载知识库。"""
+    if identity is None:
+        return
+    if identity.tenant_id != str(target_tenant_id or "").strip():
+        raise HTTPException(status_code=403, detail="无权跨租户访问或操作数据")
+
+
 def assert_agent_role(identity: Identity | None) -> None:
-    """敏感管理与资金审核接口（审核退款、热更新知识库）仅允许坐席角色调用。"""
+    """敏感管理与资金审核接口（审核退款、热更新知识库、审计清理）仅允许坐席角色调用。"""
     if identity is None:
         return
     if identity.role != "agent":

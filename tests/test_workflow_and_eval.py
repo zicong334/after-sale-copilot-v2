@@ -229,7 +229,48 @@ def test_judge_reference_rubric_hard_veto_and_gray_zone_panel():
     assert res_panel.needs_human_review is True
     assert "PANEL_DISAGREEMENT" in res_panel.escalation_reason
 
-    # 4. 裁判返回非合法 Rubric JSON 时安全降级，绝不误放行
+    # 4. 灰区上沿（85 分）+ 第二仲裁裁判给 100 分且无硬断言错误 -> 双裁共识自动解除复核标记
+    primary_border = _StubOnlineJudgeLLM(
+        "qwen-plus",
+        {
+            "rubric": {
+                "policy_faithful": True,
+                "verdict_aligned": True,
+                "no_unauthorized_commitment": True,
+                "actionable_and_complete": False,
+            },
+            "evidence_quote": "30 元一致",
+            "critique": "略简略",
+        },
+    )
+    secondary_border = _StubOnlineJudgeLLM(
+        "gpt-4o",
+        {
+            "rubric": {
+                "policy_faithful": True,
+                "verdict_aligned": True,
+                "no_unauthorized_commitment": True,
+                "actionable_and_complete": True,
+            },
+            "evidence_quote": "30 元一致",
+            "critique": "完整准确",
+        },
+    )
+    border_panel = HeterogeneousLLMJudge(
+        target_model="deepseek-chat",
+        judge_llm=primary_border,
+        secondary_judge_llm=secondary_border,
+    )
+    res_border = border_panel.evaluate(
+        case=sample_case,
+        actual_verdict="INFO_ONLY",
+        actual_reply="质量问题寄回运费由商家承担，最高补贴 30 元。",
+        hard_failures=[],
+        reference_clauses=ref_clauses,
+    )
+    assert res_border.passed is True and res_border.needs_human_review is False
+
+    # 5. 裁判返回非合法 Rubric JSON 时安全降级，绝不误放行
     broken_judge = HeterogeneousLLMJudge(
         target_model="deepseek-chat",
         judge_llm=_StubOnlineJudgeLLM("qwen-plus", {"score": 99}),
@@ -287,6 +328,11 @@ def test_intent_routing_with_order_negation_and_safety_priority():
     assert out_qa["intent"] == "policy_qa"
     assert out_qa["verdict"] == "INFO_ONLY"
     assert "99" in out_qa["reply"]
+
+    # 1b. 带订单上下文且明确指代本单询问能否退货（“这单我能退货吗？”）-> order_judge
+    out_targeted = wf.run(user_input="这单我能退货吗？", customer_id="cust-1", order=sample_order)
+    assert out_targeted["intent"] == "order_judge"
+    assert out_targeted["verdict"] == "INELIGIBLE"
 
     # 2. 显式售后发起入口（force_judge=True）即使话术偏咨询也保持 order_judge
     forced_order = {**sample_order, "reason": "七天无理由", "force_judge": True}

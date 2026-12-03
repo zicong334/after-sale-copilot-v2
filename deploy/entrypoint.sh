@@ -10,7 +10,7 @@ if [ "${APP_ENV:-dev}" != "prod" ]; then
 fi
 
 # 3. 启动 FastAPI 服务（60s 优雅停机超时，确保慢推理请求完整排空）
-exec uvicorn app.main:app \
+exec uvicorn app.main:create_app --factory \
   --host 0.0.0.0 \
   --port "${PORT:-8000}" \
   --timeout-graceful-shutdown "${GRACEFUL_SHUTDOWN_SECONDS:-60}"

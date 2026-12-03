@@ -15,10 +15,24 @@ llm:
   api_key_env: ""
   timeout_seconds: 10
 
+fallback_llm:
+  provider: mock
+  model: ""
+  base_url: ""
+  api_key_env: ""
+  timeout_seconds: 10
+
 judge_llm:
   # 测试环境同样显式采用异源模型名，校验异源约束
   provider: mock
   model: qwen-judge-stub
+  base_url: ""
+  api_key_env: ""
+  timeout_seconds: 10
+
+secondary_judge_llm:
+  provider: mock
+  model: ""
   base_url: ""
   api_key_env: ""
   timeout_seconds: 10
