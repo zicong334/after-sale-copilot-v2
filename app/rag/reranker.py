@@ -1,6 +1,7 @@
 """BGE Reranker 精排模块（支持在线 Rerank API 与离线测试 Fallback）。"""
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Protocol, Sequence
@@ -128,12 +129,59 @@ class LocalHeuristicReranker:
         return scored[:top_k]
 
 
+def _sigmoid(value: float) -> float:
+    if value >= 0.0:
+        z = math.exp(-value)
+        return 1.0 / (1.0 + z)
+    z = math.exp(value)
+    return z / (1.0 + z)
+
+
+class LocalCrossEncoderReranker:
+    """本地加载开源 BGE Cross-Encoder 精排模型（如 BAAI/bge-reranker-base），并将原始 logit 统一经单次 sigmoid 归一化到 [0, 1]。"""
+
+    def __init__(self, model_name: str = "BAAI/bge-reranker-base") -> None:
+        import inspect
+        import torch  # type: ignore[import-not-found]
+        from sentence_transformers import CrossEncoder  # type: ignore[import-not-found]
+
+        self.model_name = model_name
+        init_params = inspect.signature(CrossEncoder.__init__).parameters
+        kwargs: dict[str, object] = {}
+        if "activation_fn" in init_params:
+            kwargs["activation_fn"] = torch.nn.Identity()
+        elif "default_activation_function" in init_params:
+            kwargs["default_activation_function"] = torch.nn.Identity()
+        self._model = CrossEncoder(model_name, **kwargs)
+
+    def rerank(self, query: str, docs: Sequence[CandidateDoc], top_k: int = 3) -> list[RankedDoc]:
+        if not docs:
+            return []
+        pairs = [(query, f"{d.title}\n{d.content}") for d in docs]
+        raw_logits = self._model.predict(pairs)
+        scored: list[RankedDoc] = []
+        for doc, raw in zip(docs, raw_logits):
+            prob = _sigmoid(float(raw))
+            scored.append(
+                RankedDoc(
+                    clause_id=doc.clause_id,
+                    title=doc.title,
+                    content=doc.content,
+                    score=round(prob, 6),
+                )
+            )
+        scored.sort(key=lambda item: item.score, reverse=True)
+        return scored[:top_k]
+
+
 def build_reranker(settings: AppSettings) -> Reranker:
-    """显式配置了 rerank_base_url 时启用在线/本地 BGE Reranker（API Key 可选，兼容本地无鉴权 vLLM/Xinference）。"""
-    if settings.rerank_base_url:
+    """按配置构建 BGE Reranker：支持在线/本地 HTTP 服务、本地 sentence-transformers CrossEncoder 与测试 stub。"""
+    if settings.rerank_provider == "openai_compatible" and settings.rerank_base_url:
         return OpenAICompatibleBGEReranker(
             model_name=settings.rerank_model,
             base_url=settings.rerank_base_url,
             api_key=settings.rerank_api_key,
         )
+    if settings.rerank_provider == "sentence_transformers":
+        return LocalCrossEncoderReranker(settings.rerank_model)
     return LocalHeuristicReranker(model_name=f"{settings.rerank_model} (test-stub)")

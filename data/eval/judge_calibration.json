@@ -6,7 +6,7 @@
     "expected_verdict": "INFO_ONLY",
     "actual_verdict": "INFO_ONLY",
     "reference_clause_ids": ["RP-02"],
-    "actual_reply": "七天无理由退货的退货运费由买家承担；若商品存在质量问题或发错货，退货运费由商家承担，自行寄回最高补贴 15 元。",
+    "actual_reply": "七天无理由退货的退货运费由买家承担；若商品存在质量问题或发错货，退货运费由商家承担，垫付运费凭有效凭证最高补贴 30 元。",
     "human_passed": true,
     "expected_rubric": {
       "policy_faithful": true,

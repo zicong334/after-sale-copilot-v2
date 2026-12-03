@@ -7,9 +7,11 @@ from app.rag.embedder import DeterministicTestEmbedder, OpenAICompatibleBGEEmbed
 from app.rag.hybrid_retriever import HybridPolicyRetriever, PolicyDoc, parse_policy_markdown
 from app.rag.reranker import (
     CandidateDoc,
+    LocalCrossEncoderReranker,
     LocalHeuristicReranker,
     OpenAICompatibleBGEReranker,
     RankedDoc,
+    _sigmoid,
     build_reranker,
 )
 from app.rag.semantic_cache import RedisSemanticCache
@@ -155,3 +157,9 @@ def test_keyless_local_bge_server_supported(monkeypatch):
     cfg_stub = load_settings(env="dev")
     assert isinstance(build_embedder(cfg_stub), DeterministicTestEmbedder)
     assert isinstance(build_reranker(cfg_stub), LocalHeuristicReranker)
+
+    # 本地 CrossEncoder 原始 logit 经单次 sigmoid 严格归一化到 (0, 1)
+    assert _sigmoid(0.0) == 0.5
+    assert 0.0 < _sigmoid(-8.0) < 0.001
+    assert 0.999 < _sigmoid(8.0) < 1.0
+    assert LocalCrossEncoderReranker is not None

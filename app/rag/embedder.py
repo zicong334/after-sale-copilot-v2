@@ -72,7 +72,8 @@ class LocalSentenceTransformerEmbedder:
 
         self.model_name = model_name
         self._model = SentenceTransformer(model_name)
-        self.dim = int(self._model.get_sentence_embedding_dimension())
+        dim_fn = getattr(self._model, "get_embedding_dimension", None) or self._model.get_sentence_embedding_dimension
+        self.dim = int(dim_fn())
 
     def embed_texts(self, texts: Sequence[str]) -> np.ndarray:
         if not texts:

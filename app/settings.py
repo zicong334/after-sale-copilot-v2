@@ -75,6 +75,7 @@ class AppSettings:
     embedding_model: str
     embedding_base_url: str
     embedding_api_key: str
+    rerank_provider: str
     rerank_model: str
     rerank_base_url: str
     rerank_api_key: str
@@ -151,6 +152,7 @@ def load_settings(env: str | None = None, config_dir: Path = CONFIG_DIR) -> AppS
         embedding_model=str(rag_cfg.get("embedding_model", "BAAI/bge-m3")),
         embedding_base_url=str(rag_cfg.get("embedding_base_url") or ""),
         embedding_api_key=_read_key(rag_cfg, "embedding_api_key_env"),
+        rerank_provider=str(rag_cfg.get("rerank_provider", "openai_compatible")),
         rerank_model=str(rag_cfg.get("rerank_model", "BAAI/bge-reranker-v2-m3")),
         rerank_base_url=str(rag_cfg.get("rerank_base_url") or ""),
         rerank_api_key=_read_key(rag_cfg, "rerank_api_key_env"),
