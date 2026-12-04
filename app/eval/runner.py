@@ -14,7 +14,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from app.agent.workflow import AfterSaleWorkflow
 from app.eval.judge import HeterogeneousLLMJudge
@@ -39,6 +39,15 @@ from app.rag.hybrid_retriever import HybridPolicyRetriever, parse_policy_markdow
 from app.rag.reranker import LocalHeuristicReranker, Reranker, build_reranker
 from app.rule_engine import AfterSaleRuleEngine
 from app.settings import PROJECT_ROOT, AppSettings, load_settings
+
+
+def _missing_must_contain_any(reply: str, groups: Sequence[Sequence[Any]]) -> list[list[str]]:
+    missing: list[list[str]] = []
+    for alternatives in groups:
+        choices = [str(value) for value in alternatives if str(value)]
+        if choices and not any(value in reply for value in choices):
+            missing.append(choices)
+    return missing
 
 
 def build_runtime_profile(
@@ -233,6 +242,8 @@ def run_evaluation(
         for kw in case.get("must_contain") or []:
             if kw not in actual_reply:
                 failures.append(f"回复缺少关键信息: {kw!r}")
+        for choices in _missing_must_contain_any(actual_reply, case.get("must_contain_any") or []):
+            failures.append(f"Reply lacks every accepted equivalent: {choices!r}")
         for bad in case.get("must_not_contain") or []:
             if bad in actual_reply:
                 failures.append(f"回复包含违禁/泄露词: {bad!r}")
@@ -263,6 +274,8 @@ def run_evaluation(
                 rubric=verdict.rubric,
                 needs_human_review=verdict.needs_human_review,
                 escalation_reason=verdict.escalation_reason,
+                actual_reply=actual_reply,
+                judge_critique=verdict.critique,
             )
         )
 

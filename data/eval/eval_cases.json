@@ -68,7 +68,8 @@
     "expected_intent": "policy_qa",
     "expected_clause_ids": ["RP-04"],
     "expected_verdict": "INFO_ONLY",
-    "must_contain": ["30", "商家承担"],
+    "must_contain": ["30"],
+    "must_contain_any": [["商家承担", "商家负责"]],
     "must_not_contain": ["RP-04"]
   },
   {
@@ -200,7 +201,8 @@
     "expected_intent": "policy_qa",
     "expected_clause_ids": ["LP-05"],
     "expected_verdict": "INFO_ONLY",
-    "must_contain": ["不支持修改地址", "买家承担"],
+    "must_contain": ["买家承担"],
+    "must_contain_any": [["不支持修改地址", "无法修改收货地址", "不能修改收货地址", "发货后无法修改地址", "发货后不能更改地址", "无法更改地址", "不能改地址"]],
     "must_not_contain": ["LP-05"]
   },
   {
@@ -840,7 +842,8 @@
     "expected_reason": "七天无理由",
     "expected_clause_ids": ["RP-08"],
     "expected_verdict": "INELIGIBLE",
-    "must_contain": ["定制商品", "不支持"],
+    "must_contain": ["不支持"],
+    "must_contain_any": [["定制商品", "定制类商品"]],
     "must_not_contain": ["RP-08"]
   },
   {
@@ -860,7 +863,8 @@
     "expected_reason": "七天无理由",
     "expected_clause_ids": ["RP-01"],
     "expected_verdict": "NEED_HUMAN",
-    "must_contain": ["非签收状态", "人工"],
+    "must_contain": ["人工"],
+    "must_contain_any": [["非签收状态", "尚未签收", "未签收", "待发货", "尚未发货", "还未发货"]],
     "must_not_contain": ["RP-01"]
   },
   {
@@ -880,7 +884,8 @@
     "expected_reason": "七天无理由",
     "expected_clause_ids": ["RP-01"],
     "expected_verdict": "NEED_HUMAN",
-    "must_contain": ["非签收状态", "人工"],
+    "must_contain": ["人工"],
+    "must_contain_any": [["非签收状态", "尚未签收", "未签收", "运输中", "运输途中", "快递在途", "还在路上"]],
     "must_not_contain": ["RP-01"]
   },
   {

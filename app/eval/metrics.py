@@ -29,6 +29,8 @@ class CaseEvalResult:
     rubric: dict[str, bool] = field(default_factory=dict)
     needs_human_review: bool = False
     escalation_reason: str = ""
+    actual_reply: str = ""
+    judge_critique: str = ""
 
 
 @dataclass

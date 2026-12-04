@@ -15,7 +15,12 @@ from app.eval.metrics import (
     compute_judge_alignment,
     compute_north_star_metrics,
 )
-from app.eval.runner import _collect_reference_clauses, run_evaluation, run_judge_calibration
+from app.eval.runner import (
+    _collect_reference_clauses,
+    _missing_must_contain_any,
+    run_evaluation,
+    run_judge_calibration,
+)
 from app.llm.client import MockChatClient
 from app.models import AuditLog, utc_now
 from app.rag.embedder import build_embedder
@@ -61,6 +66,17 @@ def _build_test_workflow() -> AfterSaleWorkflow:
         retriever=retriever,
         llm=MockChatClient(model_name=cfg.llm_model),
     )
+
+
+def test_must_contain_any_accepts_synonyms_and_requires_all_groups():
+    assert _missing_must_contain_any(
+        "customized item; seller covers return shipping",
+        [["custom product", "customized item"], ["seller pays", "seller covers"]],
+    ) == []
+    assert _missing_must_contain_any(
+        "customized item",
+        [["custom product", "customized item"], ["seller pays", "seller covers"]],
+    ) == [["seller pays", "seller covers"]]
 
 
 def test_smoke_evaluation_meets_north_star_metrics():
