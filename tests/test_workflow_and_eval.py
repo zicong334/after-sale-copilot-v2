@@ -84,6 +84,14 @@ def test_smoke_evaluation_meets_north_star_metrics():
     metrics, details = run_evaluation(settings=settings, suite="smoke")
     failed = [f"{d.case_id}:{d.failures}" for d in details if d.failures]
     assert not failed, f"存在冒烟评测失败用例: {failed}"
+    summary = metrics.to_dict()
+    assert summary["retrieval_hit_at_k"] == summary["retrieval_recall_at_k"]
+    assert summary["combined_pass_rate"] == summary["judge_pass_rate"]
+    assert summary["hard_assert_pass_rate"] == summary["hallucination_block_rate"]
+    for case in details:
+        assert set(case.node_ms) >= {"intent", "judge", "verify", "respond"}
+        assert ("retrieve" in case.node_ms) == (case.actual_intent not in {"blocked", "handoff"})
+        assert case.model_usage["attempts"] == 0  # sealed test transport
     assert metrics.total_cases == 12
     assert metrics.intent_accuracy == 1.0
     assert metrics.slot_reason_accuracy == 1.0

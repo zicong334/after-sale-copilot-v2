@@ -170,47 +170,35 @@ class HybridPolicyRetriever:
         snap = self._snapshot
         return {d.clause_id: d for d in snap.docs}
 
-    def search(self, query: str, top_k: int | None = None) -> list[RankedDoc]:
+    def recall(self, query: str, mode: str = "hybrid") -> list[CandidateDoc]:
+        """Return ranked candidates before cross-encoder scoring."""
+        if mode not in {"hybrid", "bm25", "dense"}:
+            raise ValueError(f"Unknown retrieval mode: {mode}")
         snap = self._snapshot
-        if not snap.docs or snap.bm25 is None or not str(query or "").strip():
+        if not snap.docs or snap.bm25 is None or not query.strip():
             return []
+        rankings = []
+        if mode in {"hybrid", "dense"}:
+            rankings.append(snap.vectors @ self.embedder.embed_query(query))
+        if mode in {"hybrid", "bm25"}:
+            rankings.append(np.asarray(snap.bm25.get_scores(tokenize_zh(query)), dtype=np.float32))
 
-        k_final = top_k or self.top_k_final
-
-        # 1. BGE 语义向量召回（余弦相似度）
-        q_vec = self.embedder.embed_query(query)
-        vec_scores = snap.vectors @ q_vec
-        vec_order = np.argsort(-vec_scores)[: self.top_k_recall]
-
-        # 2. BM25 稀疏召回
-        bm25_scores = np.asarray(snap.bm25.get_scores(tokenize_zh(query)), dtype=np.float32)
-        bm25_order = np.argsort(-bm25_scores)[: self.top_k_recall]
-
-        # 3. RRF 倒数排名融合
-        rrf_scores: dict[int, float] = {}
-        for rank, idx in enumerate(vec_order, start=1):
-            i = int(idx)
-            if float(vec_scores[i]) > 0.0:
-                rrf_scores[i] = rrf_scores.get(i, 0.0) + 1.0 / (self.rrf_k + rank)
-        for rank, idx in enumerate(bm25_order, start=1):
-            i = int(idx)
-            if float(bm25_scores[i]) > 0.0:
-                rrf_scores[i] = rrf_scores.get(i, 0.0) + 1.0 / (self.rrf_k + rank)
-
-        if not rrf_scores:
-            return []
-
-        sorted_idx = sorted(rrf_scores.keys(), key=lambda i: rrf_scores[i], reverse=True)[: self.top_k_recall]
-        candidates = [
-            CandidateDoc(
-                clause_id=snap.docs[i].clause_id,
-                title=snap.docs[i].title,
-                content=snap.docs[i].content,
-                recall_score=rrf_scores[i],
-            )
-            for i in sorted_idx
+        scores: dict[int, float] = {}
+        for ranking in rankings:
+            for rank, index in enumerate(np.argsort(-ranking)[:self.top_k_recall], start=1):
+                i = int(index)
+                if ranking[i] > 0:
+                    scores[i] = scores.get(i, 0.0) + 1 / (self.rrf_k + rank)
+        indices = sorted(scores, key=scores.__getitem__, reverse=True)[:self.top_k_recall]
+        return [
+            CandidateDoc(clause_id=snap.docs[i].clause_id, title=snap.docs[i].title,
+                         content=snap.docs[i].content, recall_score=scores[i])
+            for i in indices
         ]
 
-        # 4. BGE Reranker 精排 + 相关性阈值过滤
-        ranked = self.reranker.rerank(query, candidates, top_k=k_final)
+    def search(self, query: str, top_k: int | None = None) -> list[RankedDoc]:
+        candidates = self.recall(query or "")
+        if not candidates:
+            return []
+        ranked = self.reranker.rerank(query, candidates, top_k=top_k or self.top_k_final)
         return [doc for doc in ranked if doc.score >= self.min_score]

@@ -6,7 +6,8 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from time import perf_counter
+from typing import Any, Callable
 
 from langgraph.graph import END, START, StateGraph
 
@@ -33,6 +34,7 @@ class AfterSaleWorkflow:
         retriever: HybridPolicyRetriever,
         llm: ChatLLM,
         checkpointer: Any = None,
+        observe_node: Callable[[str, float], None] | None = None,
     ) -> None:
         self.intent_node = IntentNode(rule_engine=rule_engine, llm=llm)
         self.retrieve_node = RetrieveNode(retriever=retriever)
@@ -41,11 +43,18 @@ class AfterSaleWorkflow:
         self.respond_node = RespondNode()
 
         graph = StateGraph(AgentState)
-        graph.add_node("intent", self.intent_node)
-        graph.add_node("retrieve", self.retrieve_node)
-        graph.add_node("judge", self.judge_node)
-        graph.add_node("verify", self.verify_node)
-        graph.add_node("respond", self.respond_node)
+        def timed(name, node):
+            def invoke(state: AgentState):
+                start = perf_counter()
+                try:
+                    return node(state)
+                finally:
+                    observe_node(name, (perf_counter() - start) * 1000)
+            return invoke
+
+        for name in ("intent", "retrieve", "judge", "verify", "respond"):
+            node = getattr(self, f"{name}_node")
+            graph.add_node(name, timed(name, node) if observe_node else node)
 
         graph.add_edge(START, "intent")
         graph.add_conditional_edges("intent", _route_after_intent, {"retrieve": "retrieve", "judge": "judge"})

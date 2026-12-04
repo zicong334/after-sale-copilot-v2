@@ -25,7 +25,8 @@ class RetrieveNode:
     def __init__(self, *, retriever: HybridPolicyRetriever) -> None:
         self.retriever = retriever
 
-    def _rewrite_query(self, text: str, intent: str, reason: str, order: dict[str, Any] | None) -> str:
+    @staticmethod
+    def rewrite_query(text: str, intent: str, reason: str, order: dict[str, Any] | None) -> str:
         raw = text.strip()
         parts = [raw]
         for triggers, expansion in _COLLOQUIAL_EXPANSIONS:
@@ -44,7 +45,7 @@ class RetrieveNode:
         if intent in {"blocked", "handoff"}:
             return {"rewritten_query": "", "retrieved_docs": []}
 
-        rewritten = self._rewrite_query(
+        rewritten = self.rewrite_query(
             text=str(state.get("user_input") or ""),
             intent=intent,
             reason=str(state.get("reason") or ""),

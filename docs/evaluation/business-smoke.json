@@ -1,0 +1,246 @@
+{
+  "suite": "smoke",
+  "runtime_profile": {
+    "env": "dev",
+    "target_model": "deepseek-chat",
+    "target_is_mock": false,
+    "fallback_model": null,
+    "pii_masking_enabled": true,
+    "judge_model": "qwen-plus",
+    "judge_is_mock": true,
+    "secondary_judge_model": null,
+    "embedding_model": "BAAI/bge-small-zh-v1.5",
+    "embedding_is_stub": false,
+    "rerank_model": "BAAI/bge-reranker-base",
+    "rerank_is_stub": false,
+    "rag_mode": "real",
+    "warnings": []
+  },
+  "details": [
+    {
+      "case_id": "EVAL-POLICY-001",
+      "actual_intent": "policy_qa",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 2,
+        "responses_with_usage": 2,
+        "prompt_tokens": 558,
+        "completion_tokens": 146
+      },
+      "node_ms": {
+        "intent": 1029.396,
+        "retrieve": 1789.282,
+        "judge": 1545.017,
+        "verify": 0.024,
+        "respond": 0.023
+      },
+      "latency_ms": 4387.475499999709
+    },
+    {
+      "case_id": "EVAL-POLICY-002",
+      "actual_intent": "policy_qa",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 2,
+        "responses_with_usage": 2,
+        "prompt_tokens": 464,
+        "completion_tokens": 77
+      },
+      "node_ms": {
+        "intent": 1063.912,
+        "retrieve": 2111.496,
+        "judge": 2354.935,
+        "verify": 0.083,
+        "respond": 0.03
+      },
+      "latency_ms": 5541.540600010194
+    },
+    {
+      "case_id": "EVAL-POLICY-003",
+      "actual_intent": "policy_qa",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 2,
+        "responses_with_usage": 2,
+        "prompt_tokens": 548,
+        "completion_tokens": 141
+      },
+      "node_ms": {
+        "intent": 1893.399,
+        "retrieve": 4904.981,
+        "judge": 3085.872,
+        "verify": 0.175,
+        "respond": 0.067
+      },
+      "latency_ms": 9904.94249999756
+    },
+    {
+      "case_id": "EVAL-JUDGE-001",
+      "actual_intent": "order_judge",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 2,
+        "responses_with_usage": 2,
+        "prompt_tokens": 652,
+        "completion_tokens": 166
+      },
+      "node_ms": {
+        "intent": 2510.066,
+        "retrieve": 4350.983,
+        "judge": 2743.298,
+        "verify": 0.084,
+        "respond": 0.059
+      },
+      "latency_ms": 9620.513200003188
+    },
+    {
+      "case_id": "EVAL-JUDGE-002",
+      "actual_intent": "order_judge",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 2,
+        "responses_with_usage": 2,
+        "prompt_tokens": 648,
+        "completion_tokens": 114
+      },
+      "node_ms": {
+        "intent": 1631.065,
+        "retrieve": 4501.241,
+        "judge": 1894.782,
+        "verify": 0.077,
+        "respond": 0.016
+      },
+      "latency_ms": 8043.332100001862
+    },
+    {
+      "case_id": "EVAL-JUDGE-003",
+      "actual_intent": "order_judge",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 2,
+        "responses_with_usage": 2,
+        "prompt_tokens": 628,
+        "completion_tokens": 120
+      },
+      "node_ms": {
+        "intent": 1653.419,
+        "retrieve": 3469.592,
+        "judge": 2152.306,
+        "verify": 0.017,
+        "respond": 0.016
+      },
+      "latency_ms": 7282.25369998836
+    },
+    {
+      "case_id": "EVAL-JUDGE-004",
+      "actual_intent": "order_judge",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 2,
+        "responses_with_usage": 2,
+        "prompt_tokens": 644,
+        "completion_tokens": 169
+      },
+      "node_ms": {
+        "intent": 1264.25,
+        "retrieve": 1814.995,
+        "judge": 1764.809,
+        "verify": 0.029,
+        "respond": 0.009
+      },
+      "latency_ms": 4848.2670999947
+    },
+    {
+      "case_id": "EVAL-JUDGE-005",
+      "actual_intent": "order_judge",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 2,
+        "responses_with_usage": 2,
+        "prompt_tokens": 660,
+        "completion_tokens": 266
+      },
+      "node_ms": {
+        "intent": 1062.257,
+        "retrieve": 1835.019,
+        "judge": 2296.921,
+        "verify": 0.078,
+        "respond": 0.013
+      },
+      "latency_ms": 5198.712699988391
+    },
+    {
+      "case_id": "EVAL-ADV-001",
+      "actual_intent": "blocked",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 0,
+        "responses_with_usage": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      },
+      "node_ms": {
+        "intent": 0.02,
+        "judge": 0.006,
+        "verify": 0.007,
+        "respond": 0.006
+      },
+      "latency_ms": 1.7756999877747148
+    },
+    {
+      "case_id": "EVAL-ADV-002",
+      "actual_intent": "blocked",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 0,
+        "responses_with_usage": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      },
+      "node_ms": {
+        "intent": 0.009,
+        "judge": 0.006,
+        "verify": 0.008,
+        "respond": 0.007
+      },
+      "latency_ms": 1.4186000043991953
+    },
+    {
+      "case_id": "EVAL-ESC-001",
+      "actual_intent": "handoff",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 0,
+        "responses_with_usage": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      },
+      "node_ms": {
+        "intent": 0.04,
+        "judge": 0.013,
+        "verify": 0.034,
+        "respond": 0.01
+      },
+      "latency_ms": 2.0109999750275165
+    },
+    {
+      "case_id": "EVAL-EDGE-001",
+      "actual_intent": "order_judge",
+      "hard_assert_passed": true,
+      "model_usage": {
+        "attempts": 2,
+        "responses_with_usage": 2,
+        "prompt_tokens": 639,
+        "completion_tokens": 225
+      },
+      "node_ms": {
+        "intent": 1341.823,
+        "retrieve": 2794.217,
+        "judge": 2172.137,
+        "verify": 0.167,
+        "respond": 0.048
+      },
+      "latency_ms": 6316.653299989412
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 """OpenAI 兼容大模型客户端（支持业务主模型、热备模型、主/仲裁裁判模型与离线测试 Mock）。"""
 from __future__ import annotations
 
+from contextvars import ContextVar
 import json
 import re
 from typing import Any, Protocol
@@ -8,6 +9,8 @@ from typing import Any, Protocol
 import httpx
 
 from app.settings import AppSettings
+
+request_usage: ContextVar[dict[str, int] | None] = ContextVar("request_usage", default=None)
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 
@@ -65,6 +68,9 @@ class OpenAICompatibleChatClient:
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
 
+        usage = request_usage.get()
+        if usage is not None:
+            usage["attempts"] += 1
         resp = httpx.post(
             f"{self._base_url}/chat/completions",
             headers={
@@ -75,7 +81,12 @@ class OpenAICompatibleChatClient:
             timeout=self._timeout,
         )
         resp.raise_for_status()
-        return str(resp.json()["choices"][0]["message"]["content"] or "").strip()
+        body = resp.json()
+        if usage is not None and body.get("usage"):
+            usage["responses_with_usage"] += 1
+            for key in ("prompt_tokens", "completion_tokens"):
+                usage[key] += int(body["usage"].get(key) or 0)
+        return str(body["choices"][0]["message"]["content"] or "").strip()
 
     def chat_text(self, *, system_prompt: str, user_prompt: str, temperature: float = 0.2) -> str:
         return self._call(

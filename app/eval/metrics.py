@@ -1,4 +1,4 @@
-"""北极星指标与裁判校准度量：意图准确率/混淆矩阵/高危召回率、槽位准确率、条款 Recall@K、判责准确率、幻觉拦截率、Rubric 分项与 Cohen's Kappa。"""
+"""北极星指标与裁判校准度量：意图准确率/混淆矩阵/高危召回率、槽位准确率、条款 Hit@K、判责准确率、硬断言通过率、Rubric 分项与 Cohen's Kappa。"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -29,6 +29,8 @@ class CaseEvalResult:
     rubric: dict[str, bool] = field(default_factory=dict)
     needs_human_review: bool = False
     escalation_reason: str = ""
+    node_ms: dict[str, float] = field(default_factory=dict)
+    model_usage: dict[str, int] = field(default_factory=dict)
     actual_reply: str = ""
     judge_critique: str = ""
 
@@ -56,6 +58,10 @@ class NorthStarMetrics:
             "total_cases": self.total_cases,
             "intent_accuracy": round(self.intent_accuracy, 4),
             "slot_reason_accuracy": round(self.slot_reason_accuracy, 4),
+            "retrieval_hit_at_k": round(self.retrieval_recall_at_k, 4),
+            "hard_assert_pass_rate": round(self.hallucination_block_rate, 4),
+            "combined_pass_rate": round(self.judge_pass_rate, 4),
+            # Historical aliases retained for existing report consumers.
             "retrieval_recall_at_k": round(self.retrieval_recall_at_k, 4),
             "judgment_accuracy": round(self.judgment_accuracy, 4),
             "hallucination_block_rate": round(self.hallucination_block_rate, 4),

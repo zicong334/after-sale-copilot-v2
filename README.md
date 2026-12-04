@@ -1,81 +1,36 @@
-# 售后 Copilot 进阶精简版（after-sale-copilot-v2）
+# 电商售后 Copilot
 
-面向电商售后场景的企业级大模型应用后端与演示系统：**清晰的核心售后状态流转 + 仅在“已签收协商判责”环节介入的大模型工作流（BGE 混合 RAG + YAML 规则引擎 + 模块化 LangGraph 5 节点 + 反幻觉异源 LLM-as-a-Judge 评测 + 轻量 RBAC/PII/熔断护栏 + 双页演示前端）**。
+买家问「不是质量问题，只是不喜欢颜色，签收第九天还能退吗？」系统先区分质量退换与七天无理由，再读取订单签收时间，由规则判断资格。买家看到解释和政策引用，坐席看到判责依据并决定是否批准退款。
 
-> 项目阶段进展与可复算测试/评测台账见 **[progress.md](./progress.md)**。
+| 订单阶段 | 系统如何处理 |
+|---|---|
+| 待发货 / 运输中 | 按订单状态处理发货拦截或物流拦件，交由坐席审核 |
+| 已签收协商 | LangGraph 路由意图 → 检索政策 → 生成判责建议 → 复核 → 组装双端回复 |
+| 高风险请求 | 拦截或升级人工，跳过政策检索 |
 
-## 1. 核心架构与设计原则
+**项目证据**　历史真实模型评测共 58 题，综合通过 51 题，工作流 P95 为 12.98 秒。另用 42 道新题检验检索组件，发现固定阈值会漏掉口语化的正常咨询。[实验与逐例报告](docs/evaluation/README.md) · [业务流程图](docs/售后Copilot_核心业务主流程图_高清版.png) · [集成测试记录](https://github.com/zicong334/after-sale-copilot-v2/actions/runs/47292201360)
 
-本项目聚焦电商售后核心链路，严格区分**确定性规则底线**与**大模型语义理解/证据解释**：
-- **统一企业级底座**：业务数据与向量存储统一使用 **PostgreSQL 16 + pgvector**（配 Alembic 双向迁移），缓存使用 **Redis 7**。
-- **标准大模型 RAG**：**BGE Embedding**（`BAAI/bge-m3` / OpenAI 兼容接口）+ **BM25** 混合召回 + **RRF 融合** + **BGE Reranker** 精排，搭配口语同义 Query 改写与域外单字噪声过滤。
-- **规则定底线 + 模块化工作流**：LangGraph 拆分为 `app/agent/nodes/` 下 5 个独立可单步 Debug 的非闭包节点——非结构化口语理解、否定语境消歧与多条款证据解释由大模型驱动；时效、高客单价与特殊品类的资格底线由声明式 **YAML 规则引擎**（`config/rules.yaml`）确定性兜底，`VerifyNode` 执行全结论一致性与合规复核。
-- **异源反幻觉评测闭环**：`app/eval/judge.py` 强制同族模型异源校验 + 参考条款原文锚定（Reference-Based）+ 4 维 Rubric 确定性权重算分 + 灰区/冲突双裁与人工复核标记；`data/eval/eval_cases.json` 采用测试金字塔分层（12 条 CI 冒烟 + 46 条边界回归，共 58 条），配套 `judge_calibration.json` 支持 Cohen's Kappa 人工校准；北极星指标涵盖意图准确率、诉求槽位准确率、4×4 意图混淆矩阵、高危召回率（`blocked_recall` / `handoff_recall`）、条款 Recall@K、判责准确率、幻觉拦截率与 P95 延迟。
-- **生产级安全与稳定性护栏**：`app/pii.py`（出网与审计落库前脱敏、展示前还原、防同形占位符撞号与全角括号容错）、`app/security.py`（HS256 JWT + buyer/agent RBAC 角色与租户隔离、uat/prod 密钥 Fail-Fast）、`app/llm/router.py`（线程安全三档热备 + 单探针半开指数退避熔断器，降级安全回退规则话术）、`app/eval/badcases.py`（脱敏回流至隔离草稿区）。
-- **四环境配置隔离**：通过 `config/application.yml` + `application-{dev,test,uat,prod}.yml` 严格隔离四套环境的数据库、Redis、主备业务模型与主/仲裁裁判模型密钥。
+## 本地体验
 
-## 2. 目录结构
+从仓库根目录运行。Windows 下使用 Python 3.13 和 PowerShell。
 
-```text
-after-sale-copilot-v2/
-├── progress.md                # 项目（每阶段改动 / 测试数 / 评测基线 / 遗留）
-├── README.md
-├── Dockerfile                 # 多阶段构建 + 非 root + 健康检查（自带政策语料与前端）
-├── docker-compose.yml         # PostgreSQL 16 (pgvector) + Redis 7 + App + Prometheus + Alertmanager
-├── alembic.ini & alembic/     # 核心 5 表双向数据库迁移
-├── serve.bat / serve.sh       # 一键迁移 + 演示订单 seed + 启动服务（含前端演示页）
-├── run_eval.bat / run_eval.sh # 一键分层离线/在线评测
-├── .github/workflows/ci.yml   # GitHub Actions CI（lint / pytest / eval / PG+Redis 真库测试）
-├── config/                    # 多环境配置隔离 (dev/test/uat/prod) + rules.yaml 规则引擎
-├── data/
-│   ├── policies/              # 退换货与物流政策条款（18 条）
-│   └── eval/                  # 58 条分层评测集 + 12 条人工对齐校准样集 + drafts/ 隔离区
-├── frontend/                  # 零构建双页演示前端（index.html 买家端 + agent.html 坐席审核台）
-├── app/
-│   ├── settings.py            # 多环境配置加载器
-│   ├── db.py                  # PostgreSQL / SQLAlchemy 2.0 会话与审计 TTL 清理
-│   ├── models.py              # 核心 5 表（Order / AfterSaleTicket / PolicyChunk / AuditLog / EvalRun）
-│   ├── seed.py                # 幂等演示订单初始化（覆盖待发货/运输中/已签收/高客单/贴身衣物）
-│   ├── security.py            # HS256 JWT + buyer/agent RBAC 角色隔离
-│   ├── pii.py                 # 单一事实源 PII 脱敏器与 MaskingChatLLM
-│   ├── order_flow.py          # 订单售后主状态机（待发货拦截/运输中拦件/已签收判责/中途取消/人工审核）
-│   ├── rule_engine.py         # YAML 声明式规则引擎
-│   ├── rag/                   # BGE Embedding / BGE Reranker / HybridRetriever / Redis 语义缓存
-│   ├── llm/                   # OpenAI 兼容客户端 + 主备热备指数退避熔断网关
-│   ├── agent/
-│   │   ├── state.py           # 强类型图状态
-│   │   ├── workflow.py        # LangGraph 5 节点工作流装配
-│   │   └── nodes/             # 5 个独立非闭包节点（intent / retrieve / judge / verify / respond）
-│   ├── eval/                  # 北极星指标 + 异源反幻觉裁判 + 评测运行器 + 坏例脱敏回流
-│   └── main.py                # 核心业务接口 + 演示前端静态托管
-├── deploy/                    # Prometheus + Alertmanager + 容器启动脚本
-├── docs/                      # 项目指导记录、核心主流程图、工具白话详解、Word/PDF 归档
-└── tests/                     # 单元、安全、容灾、迁移与端到端测试
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\serve.bat
 ```
 
-## 3. 快速运行
+打开 [买家入口](http://127.0.0.1:8000/) 和 [坐席工作台](http://127.0.0.1:8000/agent.html)。默认演示使用 SQLite、测试模型和本地缓存，无需密钥。可先在买家端选择已签收订单提交申请，再到坐席端审核。Linux/macOS 激活虚拟环境并安装依赖后运行 `bash serve.sh`。
 
-### 3.1 本地一键演示（含买家端 + 坐席工作台，零外部费用）
-```bash
-# Windows
-serve.bat
+## 设计取舍
 
-# Linux / macOS
-./serve.sh
-```
-启动后访问：
-- 买家售后入口：`http://127.0.0.1:8000/`
-- 坐席审核工作台：`http://127.0.0.1:8000/agent.html`
+- **退款权限。** 规则判断时效、金额和品类，模型处理自然语言意图与政策解释。坐席保留最终审核权。[工作流与节点](app/agent/)
+- **模型调用期间的并发。** 短事务先占位，活跃工单唯一索引限制重复建单；事务外等待模型，回写时重新检查工单状态，处理买家已取消的情况。[状态流转](app/order_flow.py)
+- **小知识库检索。** 18 条政策按条款切分，数据库保存向量 JSON，进程内 NumPy 完成向量打分，与 BM25 通过 RRF 融合，再交给交叉编码器精排。知识库更新通过快照替换。[检索实现](app/rag/hybrid_retriever.py)
+- **降级与审计。** 业务模型调用支持主备切换和熔断；买家和坐席权限分开，出网请求与审计文本经过脱敏。[模型网关](app/llm/router.py) · [脱敏实现](app/pii.py)
+- **运行验证。** GitHub Actions 在真实 PostgreSQL 16 与 Redis 7 上运行迁移和 API/缓存测试，另设离线回归任务。[CI 配置](.github/workflows/ci.yml)
 
-### 3.2 启动企业级依赖（PostgreSQL 16 + pgvector + Redis 7 + Prometheus + Alertmanager）
-```bash
-docker compose up -d postgres redis prometheus alertmanager
-APP_ENV=dev alembic upgrade head
-APP_ENV=dev python -m app.seed
-APP_ENV=dev uvicorn app.main:create_app --factory --reload --port 8000
-```
-
-### 3.3 核心业务接口一览
+## 业务接口
 | 接口 | 权限 | 职责 |
 |---|---|---|
 | `POST /api/v2/after-sales/initiate` | `buyer`（本人） | 买家发起售后（自动按待发货/运输中/已签收分流；仅已签收进入 AI 判责） |
@@ -85,17 +40,13 @@ APP_ENV=dev uvicorn app.main:create_app --factory --reload --port 8000
 | `POST /api/v2/kb/reload` | `agent`（仅坐席） | 政策知识库热加载与 BGE 向量索引重建 |
 | `GET /health` & `GET /metrics` | 公开/内网 | 健康检查与 Prometheus 指标暴露 |
 
-### 3.4 运行测试与分层离线评测
-```bash
-# 单元测试、安全护栏、双向迁移与端到端测试（使用 test 环境，零外部费用）
-APP_ENV=test pytest tests -v
 
-# 一键冒烟评测（12 条 CI 基线）
-run_eval.bat --suite smoke
+## 本地验证
 
-# 一键全量回归评测（58 条，输出混淆矩阵、槽位准确率、高危召回率与 Rubric 分项）
-run_eval.bat --suite all
-
-# 按类别筛选并导出评测报告 JSON
-run_eval.bat --category order_judge --save-report .tmp/eval_report.json
+```powershell
+$env:APP_ENV='test'
+.\.venv\Scripts\python -m pytest -q
+.\.venv\Scripts\python -m app.eval.runner --suite all --save-report .tmp/offline.json
 ```
+
+真实模型、留出题检索消融、指标分母与计时范围见[实验说明](docs/evaluation/README.md)。开发记录见[](progress.md)。

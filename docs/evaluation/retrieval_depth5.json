@@ -1,0 +1,2407 @@
+{
+  "embedding": "BAAI/bge-small-zh-v1.5",
+  "reranker": "BAAI/bge-reranker-base",
+  "threshold": 0.35,
+  "recall_depth": 5,
+  "variants": {
+    "bm25": {
+      "hit": 35,
+      "positive": 36,
+      "multi_complete": 6,
+      "multi_total": 10,
+      "out_of_scope_with_results": 6,
+      "out_of_scope_total": 6,
+      "p95_ms": 2.92,
+      "cases": [
+        {
+          "id": "H01",
+          "required": [
+            "LP-01"
+          ],
+          "found": [
+            "LP-01",
+            "RP-01",
+            "RP-05"
+          ],
+          "ms": 3.82
+        },
+        {
+          "id": "H02",
+          "required": [
+            "LP-01"
+          ],
+          "found": [
+            "LP-01",
+            "RP-06",
+            "LP-06"
+          ],
+          "ms": 0.97
+        },
+        {
+          "id": "H03",
+          "required": [
+            "LP-02"
+          ],
+          "found": [
+            "LP-02",
+            "LP-03",
+            "RP-07"
+          ],
+          "ms": 2.14
+        },
+        {
+          "id": "H04",
+          "required": [
+            "LP-02",
+            "LP-03"
+          ],
+          "found": [
+            "LP-03",
+            "RP-07",
+            "RP-01"
+          ],
+          "ms": 1.14
+        },
+        {
+          "id": "H05",
+          "required": [
+            "LP-03"
+          ],
+          "found": [
+            "RP-06",
+            "LP-02",
+            "LP-03"
+          ],
+          "ms": 0.39
+        },
+        {
+          "id": "H06",
+          "required": [
+            "LP-03"
+          ],
+          "found": [
+            "LP-03",
+            "LP-01",
+            "LP-05"
+          ],
+          "ms": 0.62
+        },
+        {
+          "id": "H07",
+          "required": [
+            "LP-04"
+          ],
+          "found": [
+            "RP-04",
+            "LP-04",
+            "RP-02"
+          ],
+          "ms": 1.29
+        },
+        {
+          "id": "H08",
+          "required": [
+            "LP-04"
+          ],
+          "found": [
+            "LP-04",
+            "RP-05",
+            "RP-07"
+          ],
+          "ms": 1.37
+        },
+        {
+          "id": "H09",
+          "required": [
+            "LP-05"
+          ],
+          "found": [
+            "LP-05",
+            "RP-04",
+            "LP-01"
+          ],
+          "ms": 2.21
+        },
+        {
+          "id": "H10",
+          "required": [
+            "LP-05"
+          ],
+          "found": [
+            "LP-05",
+            "LP-06",
+            "RP-10"
+          ],
+          "ms": 1.89
+        },
+        {
+          "id": "H11",
+          "required": [
+            "LP-06"
+          ],
+          "found": [
+            "LP-06",
+            "RP-12",
+            "RP-06"
+          ],
+          "ms": 1.91
+        },
+        {
+          "id": "H12",
+          "required": [
+            "LP-04",
+            "LP-06"
+          ],
+          "found": [
+            "LP-04",
+            "LP-02",
+            "LP-06"
+          ],
+          "ms": 2.4
+        },
+        {
+          "id": "H13",
+          "required": [
+            "RP-01"
+          ],
+          "found": [
+            "RP-01",
+            "RP-03",
+            "RP-05"
+          ],
+          "ms": 2.9
+        },
+        {
+          "id": "H14",
+          "required": [
+            "RP-01",
+            "RP-08"
+          ],
+          "found": [
+            "RP-08",
+            "RP-01",
+            "RP-07"
+          ],
+          "ms": 1.64
+        },
+        {
+          "id": "H15",
+          "required": [
+            "RP-02"
+          ],
+          "found": [
+            "RP-10",
+            "RP-01",
+            "LP-05"
+          ],
+          "ms": 0.9
+        },
+        {
+          "id": "H16",
+          "required": [
+            "RP-03"
+          ],
+          "found": [
+            "RP-03",
+            "RP-05",
+            "RP-12"
+          ],
+          "ms": 0.81
+        },
+        {
+          "id": "H17",
+          "required": [
+            "RP-03",
+            "RP-04"
+          ],
+          "found": [
+            "RP-03",
+            "RP-02",
+            "RP-04"
+          ],
+          "ms": 0.83
+        },
+        {
+          "id": "H18",
+          "required": [
+            "RP-04"
+          ],
+          "found": [
+            "RP-10",
+            "RP-04",
+            "RP-02"
+          ],
+          "ms": 0.56
+        },
+        {
+          "id": "H19",
+          "required": [
+            "RP-05"
+          ],
+          "found": [
+            "RP-05",
+            "RP-10",
+            "RP-01"
+          ],
+          "ms": 0.75
+        },
+        {
+          "id": "H20",
+          "required": [
+            "RP-05",
+            "RP-10"
+          ],
+          "found": [
+            "RP-01",
+            "RP-09",
+            "RP-05"
+          ],
+          "ms": 0.69
+        },
+        {
+          "id": "H21",
+          "required": [
+            "RP-06"
+          ],
+          "found": [
+            "RP-06",
+            "RP-07",
+            "RP-04"
+          ],
+          "ms": 0.41
+        },
+        {
+          "id": "H22",
+          "required": [
+            "RP-06"
+          ],
+          "found": [
+            "RP-06",
+            "RP-10",
+            "LP-04"
+          ],
+          "ms": 0.45
+        },
+        {
+          "id": "H23",
+          "required": [
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "LP-02",
+            "LP-01"
+          ],
+          "ms": 0.43
+        },
+        {
+          "id": "H24",
+          "required": [
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "RP-06",
+            "LP-02"
+          ],
+          "ms": 0.39
+        },
+        {
+          "id": "H25",
+          "required": [
+            "RP-08"
+          ],
+          "found": [
+            "RP-08",
+            "RP-01",
+            "RP-07"
+          ],
+          "ms": 0.4
+        },
+        {
+          "id": "H26",
+          "required": [
+            "RP-08"
+          ],
+          "found": [
+            "RP-08",
+            "RP-02",
+            "RP-01"
+          ],
+          "ms": 0.4
+        },
+        {
+          "id": "H27",
+          "required": [
+            "RP-09"
+          ],
+          "found": [
+            "RP-09",
+            "RP-10",
+            "RP-08"
+          ],
+          "ms": 0.43
+        },
+        {
+          "id": "H28",
+          "required": [
+            "RP-09",
+            "RP-03"
+          ],
+          "found": [
+            "RP-09",
+            "RP-03",
+            "RP-02"
+          ],
+          "ms": 0.53
+        },
+        {
+          "id": "H29",
+          "required": [
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "RP-05",
+            "RP-03"
+          ],
+          "ms": 0.39
+        },
+        {
+          "id": "H30",
+          "required": [
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "LP-06",
+            "LP-05"
+          ],
+          "ms": 0.4
+        },
+        {
+          "id": "H31",
+          "required": [
+            "RP-11"
+          ],
+          "found": [
+            "RP-11",
+            "RP-07",
+            "RP-06"
+          ],
+          "ms": 0.48
+        },
+        {
+          "id": "H32",
+          "required": [
+            "RP-11",
+            "RP-07"
+          ],
+          "found": [
+            "RP-11",
+            "RP-07",
+            "LP-06"
+          ],
+          "ms": 0.5
+        },
+        {
+          "id": "H33",
+          "required": [
+            "RP-12"
+          ],
+          "found": [
+            "RP-12",
+            "RP-08",
+            "RP-02"
+          ],
+          "ms": 0.48
+        },
+        {
+          "id": "H34",
+          "required": [
+            "RP-05",
+            "LP-05"
+          ],
+          "found": [
+            "LP-05",
+            "RP-07",
+            "LP-01"
+          ],
+          "ms": 2.61
+        },
+        {
+          "id": "H35",
+          "required": [
+            "LP-01",
+            "LP-02"
+          ],
+          "found": [
+            "LP-02",
+            "LP-05",
+            "RP-11"
+          ],
+          "ms": 4.79
+        },
+        {
+          "id": "H36",
+          "required": [
+            "RP-06",
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "RP-06",
+            "RP-03"
+          ],
+          "ms": 2.92
+        },
+        {
+          "id": "H37",
+          "required": [],
+          "found": [
+            "RP-07",
+            "LP-01",
+            "LP-03"
+          ],
+          "ms": 0.5
+        },
+        {
+          "id": "H38",
+          "required": [],
+          "found": [
+            "RP-08",
+            "LP-05",
+            "LP-01"
+          ],
+          "ms": 0.5
+        },
+        {
+          "id": "H39",
+          "required": [],
+          "found": [
+            "LP-02",
+            "LP-01",
+            "RP-10"
+          ],
+          "ms": 0.32
+        },
+        {
+          "id": "H40",
+          "required": [],
+          "found": [
+            "RP-04",
+            "LP-01",
+            "RP-03"
+          ],
+          "ms": 0.39
+        },
+        {
+          "id": "H41",
+          "required": [],
+          "found": [
+            "RP-02",
+            "RP-04",
+            "RP-10"
+          ],
+          "ms": 0.41
+        },
+        {
+          "id": "H42",
+          "required": [],
+          "found": [
+            "RP-06",
+            "LP-02",
+            "LP-05"
+          ],
+          "ms": 0.41
+        }
+      ]
+    },
+    "dense": {
+      "hit": 34,
+      "positive": 36,
+      "multi_complete": 8,
+      "multi_total": 10,
+      "out_of_scope_with_results": 6,
+      "out_of_scope_total": 6,
+      "p95_ms": 81.96,
+      "cases": [
+        {
+          "id": "H01",
+          "required": [
+            "LP-01"
+          ],
+          "found": [
+            "LP-01",
+            "RP-06",
+            "RP-01"
+          ],
+          "ms": 78.29
+        },
+        {
+          "id": "H02",
+          "required": [
+            "LP-01"
+          ],
+          "found": [
+            "LP-01",
+            "RP-05",
+            "LP-03"
+          ],
+          "ms": 64.22
+        },
+        {
+          "id": "H03",
+          "required": [
+            "LP-02"
+          ],
+          "found": [
+            "LP-02",
+            "RP-04",
+            "RP-02"
+          ],
+          "ms": 45.28
+        },
+        {
+          "id": "H04",
+          "required": [
+            "LP-02",
+            "LP-03"
+          ],
+          "found": [
+            "LP-03",
+            "LP-02",
+            "RP-04"
+          ],
+          "ms": 59.43
+        },
+        {
+          "id": "H05",
+          "required": [
+            "LP-03"
+          ],
+          "found": [
+            "LP-03",
+            "LP-02",
+            "RP-12"
+          ],
+          "ms": 73.52
+        },
+        {
+          "id": "H06",
+          "required": [
+            "LP-03"
+          ],
+          "found": [
+            "LP-03",
+            "RP-06",
+            "RP-11"
+          ],
+          "ms": 58.95
+        },
+        {
+          "id": "H07",
+          "required": [
+            "LP-04"
+          ],
+          "found": [
+            "LP-06",
+            "LP-04",
+            "RP-09"
+          ],
+          "ms": 76.21
+        },
+        {
+          "id": "H08",
+          "required": [
+            "LP-04"
+          ],
+          "found": [
+            "LP-04",
+            "RP-03",
+            "RP-01"
+          ],
+          "ms": 82.4
+        },
+        {
+          "id": "H09",
+          "required": [
+            "LP-05"
+          ],
+          "found": [
+            "LP-05",
+            "RP-05",
+            "RP-09"
+          ],
+          "ms": 78.72
+        },
+        {
+          "id": "H10",
+          "required": [
+            "LP-05"
+          ],
+          "found": [
+            "LP-06",
+            "LP-05",
+            "RP-04"
+          ],
+          "ms": 73.31
+        },
+        {
+          "id": "H11",
+          "required": [
+            "LP-06"
+          ],
+          "found": [
+            "RP-12",
+            "LP-06",
+            "RP-04"
+          ],
+          "ms": 82.13
+        },
+        {
+          "id": "H12",
+          "required": [
+            "LP-04",
+            "LP-06"
+          ],
+          "found": [
+            "LP-06",
+            "RP-12",
+            "LP-04"
+          ],
+          "ms": 72.91
+        },
+        {
+          "id": "H13",
+          "required": [
+            "RP-01"
+          ],
+          "found": [
+            "RP-01",
+            "RP-03",
+            "RP-12"
+          ],
+          "ms": 94.22
+        },
+        {
+          "id": "H14",
+          "required": [
+            "RP-01",
+            "RP-08"
+          ],
+          "found": [
+            "RP-01",
+            "RP-08",
+            "RP-05"
+          ],
+          "ms": 53.18
+        },
+        {
+          "id": "H15",
+          "required": [
+            "RP-02"
+          ],
+          "found": [
+            "RP-12",
+            "LP-03",
+            "LP-06"
+          ],
+          "ms": 75.2
+        },
+        {
+          "id": "H16",
+          "required": [
+            "RP-03"
+          ],
+          "found": [
+            "RP-03",
+            "RP-05",
+            "LP-04"
+          ],
+          "ms": 72.11
+        },
+        {
+          "id": "H17",
+          "required": [
+            "RP-03",
+            "RP-04"
+          ],
+          "found": [
+            "RP-03",
+            "RP-05",
+            "RP-10"
+          ],
+          "ms": 75.19
+        },
+        {
+          "id": "H18",
+          "required": [
+            "RP-04"
+          ],
+          "found": [
+            "LP-05",
+            "RP-04",
+            "RP-12"
+          ],
+          "ms": 77.06
+        },
+        {
+          "id": "H19",
+          "required": [
+            "RP-05"
+          ],
+          "found": [
+            "RP-05",
+            "RP-03",
+            "RP-04"
+          ],
+          "ms": 62.91
+        },
+        {
+          "id": "H20",
+          "required": [
+            "RP-05",
+            "RP-10"
+          ],
+          "found": [
+            "RP-05",
+            "RP-10",
+            "RP-09"
+          ],
+          "ms": 57.76
+        },
+        {
+          "id": "H21",
+          "required": [
+            "RP-06"
+          ],
+          "found": [
+            "RP-06",
+            "RP-07",
+            "RP-04"
+          ],
+          "ms": 66.17
+        },
+        {
+          "id": "H22",
+          "required": [
+            "RP-06"
+          ],
+          "found": [
+            "RP-06",
+            "RP-12",
+            "RP-02"
+          ],
+          "ms": 69.67
+        },
+        {
+          "id": "H23",
+          "required": [
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "RP-06",
+            "RP-04"
+          ],
+          "ms": 70.95
+        },
+        {
+          "id": "H24",
+          "required": [
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "RP-04",
+            "LP-06"
+          ],
+          "ms": 57.0
+        },
+        {
+          "id": "H25",
+          "required": [
+            "RP-08"
+          ],
+          "found": [
+            "RP-08",
+            "RP-01",
+            "RP-09"
+          ],
+          "ms": 54.7
+        },
+        {
+          "id": "H26",
+          "required": [
+            "RP-08"
+          ],
+          "found": [
+            "RP-08",
+            "RP-09",
+            "RP-01"
+          ],
+          "ms": 74.24
+        },
+        {
+          "id": "H27",
+          "required": [
+            "RP-09"
+          ],
+          "found": [
+            "RP-09",
+            "RP-08",
+            "RP-01"
+          ],
+          "ms": 51.38
+        },
+        {
+          "id": "H28",
+          "required": [
+            "RP-09",
+            "RP-03"
+          ],
+          "found": [
+            "RP-03",
+            "RP-09",
+            "RP-01"
+          ],
+          "ms": 61.35
+        },
+        {
+          "id": "H29",
+          "required": [
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "RP-05",
+            "RP-12"
+          ],
+          "ms": 62.64
+        },
+        {
+          "id": "H30",
+          "required": [
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "RP-06",
+            "RP-05"
+          ],
+          "ms": 51.88
+        },
+        {
+          "id": "H31",
+          "required": [
+            "RP-11"
+          ],
+          "found": [
+            "RP-11",
+            "RP-04",
+            "LP-06"
+          ],
+          "ms": 62.25
+        },
+        {
+          "id": "H32",
+          "required": [
+            "RP-11",
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "RP-11",
+            "RP-04"
+          ],
+          "ms": 62.1
+        },
+        {
+          "id": "H33",
+          "required": [
+            "RP-12"
+          ],
+          "found": [
+            "RP-01",
+            "RP-03",
+            "RP-08"
+          ],
+          "ms": 57.9
+        },
+        {
+          "id": "H34",
+          "required": [
+            "RP-05",
+            "LP-05"
+          ],
+          "found": [
+            "LP-05",
+            "RP-05",
+            "RP-04"
+          ],
+          "ms": 66.06
+        },
+        {
+          "id": "H35",
+          "required": [
+            "LP-01",
+            "LP-02"
+          ],
+          "found": [
+            "LP-02",
+            "LP-03",
+            "RP-02"
+          ],
+          "ms": 75.75
+        },
+        {
+          "id": "H36",
+          "required": [
+            "RP-06",
+            "RP-07"
+          ],
+          "found": [
+            "RP-06",
+            "RP-07",
+            "RP-01"
+          ],
+          "ms": 65.17
+        },
+        {
+          "id": "H37",
+          "required": [],
+          "found": [
+            "RP-01",
+            "RP-07",
+            "RP-08"
+          ],
+          "ms": 61.62
+        },
+        {
+          "id": "H38",
+          "required": [],
+          "found": [
+            "LP-02",
+            "LP-05",
+            "LP-03"
+          ],
+          "ms": 71.47
+        },
+        {
+          "id": "H39",
+          "required": [],
+          "found": [
+            "LP-02",
+            "LP-01",
+            "LP-03"
+          ],
+          "ms": 59.2
+        },
+        {
+          "id": "H40",
+          "required": [],
+          "found": [
+            "LP-03",
+            "RP-06",
+            "RP-07"
+          ],
+          "ms": 68.96
+        },
+        {
+          "id": "H41",
+          "required": [],
+          "found": [
+            "LP-03",
+            "RP-09",
+            "RP-01"
+          ],
+          "ms": 77.12
+        },
+        {
+          "id": "H42",
+          "required": [],
+          "found": [
+            "LP-05",
+            "LP-04",
+            "LP-03"
+          ],
+          "ms": 52.94
+        }
+      ]
+    },
+    "hybrid": {
+      "hit": 35,
+      "positive": 36,
+      "multi_complete": 8,
+      "multi_total": 10,
+      "out_of_scope_with_results": 6,
+      "out_of_scope_total": 6,
+      "p95_ms": 101.48,
+      "cases": [
+        {
+          "id": "H01",
+          "required": [
+            "LP-01"
+          ],
+          "found": [
+            "LP-01",
+            "RP-01",
+            "RP-10"
+          ],
+          "ms": 66.75
+        },
+        {
+          "id": "H02",
+          "required": [
+            "LP-01"
+          ],
+          "found": [
+            "LP-01",
+            "RP-05",
+            "RP-06"
+          ],
+          "ms": 73.94
+        },
+        {
+          "id": "H03",
+          "required": [
+            "LP-02"
+          ],
+          "found": [
+            "LP-02",
+            "LP-03",
+            "RP-07"
+          ],
+          "ms": 61.2
+        },
+        {
+          "id": "H04",
+          "required": [
+            "LP-02",
+            "LP-03"
+          ],
+          "found": [
+            "LP-03",
+            "RP-04",
+            "LP-02"
+          ],
+          "ms": 51.37
+        },
+        {
+          "id": "H05",
+          "required": [
+            "LP-03"
+          ],
+          "found": [
+            "LP-03",
+            "LP-02",
+            "LP-05"
+          ],
+          "ms": 54.6
+        },
+        {
+          "id": "H06",
+          "required": [
+            "LP-03"
+          ],
+          "found": [
+            "LP-03",
+            "RP-06",
+            "LP-01"
+          ],
+          "ms": 48.95
+        },
+        {
+          "id": "H07",
+          "required": [
+            "LP-04"
+          ],
+          "found": [
+            "LP-04",
+            "RP-02",
+            "LP-06"
+          ],
+          "ms": 51.81
+        },
+        {
+          "id": "H08",
+          "required": [
+            "LP-04"
+          ],
+          "found": [
+            "LP-04",
+            "RP-01",
+            "RP-06"
+          ],
+          "ms": 62.73
+        },
+        {
+          "id": "H09",
+          "required": [
+            "LP-05"
+          ],
+          "found": [
+            "LP-05",
+            "RP-04",
+            "RP-09"
+          ],
+          "ms": 71.01
+        },
+        {
+          "id": "H10",
+          "required": [
+            "LP-05"
+          ],
+          "found": [
+            "LP-06",
+            "LP-05",
+            "RP-04"
+          ],
+          "ms": 74.53
+        },
+        {
+          "id": "H11",
+          "required": [
+            "LP-06"
+          ],
+          "found": [
+            "RP-12",
+            "LP-06",
+            "RP-04"
+          ],
+          "ms": 79.3
+        },
+        {
+          "id": "H12",
+          "required": [
+            "LP-04",
+            "LP-06"
+          ],
+          "found": [
+            "LP-06",
+            "LP-04",
+            "RP-12"
+          ],
+          "ms": 78.11
+        },
+        {
+          "id": "H13",
+          "required": [
+            "RP-01"
+          ],
+          "found": [
+            "RP-01",
+            "RP-03",
+            "RP-05"
+          ],
+          "ms": 68.44
+        },
+        {
+          "id": "H14",
+          "required": [
+            "RP-01",
+            "RP-08"
+          ],
+          "found": [
+            "RP-01",
+            "RP-08",
+            "RP-05"
+          ],
+          "ms": 55.86
+        },
+        {
+          "id": "H15",
+          "required": [
+            "RP-02"
+          ],
+          "found": [
+            "LP-03",
+            "LP-05",
+            "RP-12"
+          ],
+          "ms": 68.6
+        },
+        {
+          "id": "H16",
+          "required": [
+            "RP-03"
+          ],
+          "found": [
+            "RP-03",
+            "RP-05",
+            "RP-12"
+          ],
+          "ms": 72.34
+        },
+        {
+          "id": "H17",
+          "required": [
+            "RP-03",
+            "RP-04"
+          ],
+          "found": [
+            "RP-03",
+            "RP-05",
+            "RP-04"
+          ],
+          "ms": 75.3
+        },
+        {
+          "id": "H18",
+          "required": [
+            "RP-04"
+          ],
+          "found": [
+            "RP-04",
+            "LP-05",
+            "RP-03"
+          ],
+          "ms": 60.66
+        },
+        {
+          "id": "H19",
+          "required": [
+            "RP-05"
+          ],
+          "found": [
+            "RP-05",
+            "RP-03",
+            "RP-09"
+          ],
+          "ms": 62.72
+        },
+        {
+          "id": "H20",
+          "required": [
+            "RP-05",
+            "RP-10"
+          ],
+          "found": [
+            "RP-05",
+            "RP-09",
+            "RP-01"
+          ],
+          "ms": 70.29
+        },
+        {
+          "id": "H21",
+          "required": [
+            "RP-06"
+          ],
+          "found": [
+            "RP-06",
+            "RP-07",
+            "RP-04"
+          ],
+          "ms": 64.77
+        },
+        {
+          "id": "H22",
+          "required": [
+            "RP-06"
+          ],
+          "found": [
+            "RP-06",
+            "LP-04",
+            "RP-12"
+          ],
+          "ms": 56.62
+        },
+        {
+          "id": "H23",
+          "required": [
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "LP-02",
+            "RP-06"
+          ],
+          "ms": 63.87
+        },
+        {
+          "id": "H24",
+          "required": [
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "RP-06",
+            "RP-04"
+          ],
+          "ms": 59.16
+        },
+        {
+          "id": "H25",
+          "required": [
+            "RP-08"
+          ],
+          "found": [
+            "RP-08",
+            "RP-01",
+            "RP-09"
+          ],
+          "ms": 94.11
+        },
+        {
+          "id": "H26",
+          "required": [
+            "RP-08"
+          ],
+          "found": [
+            "RP-08",
+            "RP-01",
+            "RP-09"
+          ],
+          "ms": 126.8
+        },
+        {
+          "id": "H27",
+          "required": [
+            "RP-09"
+          ],
+          "found": [
+            "RP-09",
+            "RP-08",
+            "RP-03"
+          ],
+          "ms": 83.22
+        },
+        {
+          "id": "H28",
+          "required": [
+            "RP-09",
+            "RP-03"
+          ],
+          "found": [
+            "RP-03",
+            "RP-09",
+            "RP-05"
+          ],
+          "ms": 88.56
+        },
+        {
+          "id": "H29",
+          "required": [
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "RP-05",
+            "RP-12"
+          ],
+          "ms": 81.96
+        },
+        {
+          "id": "H30",
+          "required": [
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "RP-06",
+            "RP-05"
+          ],
+          "ms": 101.87
+        },
+        {
+          "id": "H31",
+          "required": [
+            "RP-11"
+          ],
+          "found": [
+            "RP-11",
+            "RP-04",
+            "RP-07"
+          ],
+          "ms": 101.95
+        },
+        {
+          "id": "H32",
+          "required": [
+            "RP-11",
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "RP-11",
+            "LP-06"
+          ],
+          "ms": 74.16
+        },
+        {
+          "id": "H33",
+          "required": [
+            "RP-12"
+          ],
+          "found": [
+            "RP-01",
+            "RP-12",
+            "RP-08"
+          ],
+          "ms": 72.73
+        },
+        {
+          "id": "H34",
+          "required": [
+            "RP-05",
+            "LP-05"
+          ],
+          "found": [
+            "LP-05",
+            "RP-05",
+            "RP-07"
+          ],
+          "ms": 71.98
+        },
+        {
+          "id": "H35",
+          "required": [
+            "LP-01",
+            "LP-02"
+          ],
+          "found": [
+            "LP-02",
+            "RP-02",
+            "LP-03"
+          ],
+          "ms": 75.69
+        },
+        {
+          "id": "H36",
+          "required": [
+            "RP-06",
+            "RP-07"
+          ],
+          "found": [
+            "RP-06",
+            "RP-07",
+            "LP-01"
+          ],
+          "ms": 88.8
+        },
+        {
+          "id": "H37",
+          "required": [],
+          "found": [
+            "RP-07",
+            "RP-01",
+            "LP-01"
+          ],
+          "ms": 51.36
+        },
+        {
+          "id": "H38",
+          "required": [],
+          "found": [
+            "LP-05",
+            "LP-01",
+            "LP-02"
+          ],
+          "ms": 61.64
+        },
+        {
+          "id": "H39",
+          "required": [],
+          "found": [
+            "LP-02",
+            "LP-01",
+            "LP-03"
+          ],
+          "ms": 63.66
+        },
+        {
+          "id": "H40",
+          "required": [],
+          "found": [
+            "RP-06",
+            "RP-11",
+            "LP-03"
+          ],
+          "ms": 61.2
+        },
+        {
+          "id": "H41",
+          "required": [],
+          "found": [
+            "RP-02",
+            "RP-01",
+            "LP-03"
+          ],
+          "ms": 62.26
+        },
+        {
+          "id": "H42",
+          "required": [],
+          "found": [
+            "LP-05",
+            "RP-06",
+            "LP-04"
+          ],
+          "ms": 60.34
+        }
+      ]
+    },
+    "rerank": {
+      "hit": 27,
+      "positive": 36,
+      "multi_complete": 8,
+      "multi_total": 10,
+      "out_of_scope_with_results": 0,
+      "out_of_scope_total": 6,
+      "p95_ms": 1809.17,
+      "cases": [
+        {
+          "id": "H01",
+          "required": [
+            "LP-01"
+          ],
+          "found": [
+            "LP-01"
+          ],
+          "ms": 1073.84
+        },
+        {
+          "id": "H02",
+          "required": [
+            "LP-01"
+          ],
+          "found": [],
+          "ms": 1401.56
+        },
+        {
+          "id": "H03",
+          "required": [
+            "LP-02"
+          ],
+          "found": [],
+          "ms": 1041.35
+        },
+        {
+          "id": "H04",
+          "required": [
+            "LP-02",
+            "LP-03"
+          ],
+          "found": [
+            "LP-03"
+          ],
+          "ms": 1003.24
+        },
+        {
+          "id": "H05",
+          "required": [
+            "LP-03"
+          ],
+          "found": [],
+          "ms": 1368.57
+        },
+        {
+          "id": "H06",
+          "required": [
+            "LP-03"
+          ],
+          "found": [
+            "LP-03"
+          ],
+          "ms": 1465.83
+        },
+        {
+          "id": "H07",
+          "required": [
+            "LP-04"
+          ],
+          "found": [],
+          "ms": 1429.95
+        },
+        {
+          "id": "H08",
+          "required": [
+            "LP-04"
+          ],
+          "found": [
+            "LP-04",
+            "RP-03"
+          ],
+          "ms": 1827.71
+        },
+        {
+          "id": "H09",
+          "required": [
+            "LP-05"
+          ],
+          "found": [],
+          "ms": 1731.76
+        },
+        {
+          "id": "H10",
+          "required": [
+            "LP-05"
+          ],
+          "found": [
+            "RP-04",
+            "LP-05",
+            "LP-06"
+          ],
+          "ms": 1811.8
+        },
+        {
+          "id": "H11",
+          "required": [
+            "LP-06"
+          ],
+          "found": [
+            "LP-06",
+            "RP-12",
+            "RP-04"
+          ],
+          "ms": 1759.29
+        },
+        {
+          "id": "H12",
+          "required": [
+            "LP-04",
+            "LP-06"
+          ],
+          "found": [
+            "LP-04",
+            "RP-12",
+            "LP-06"
+          ],
+          "ms": 1708.57
+        },
+        {
+          "id": "H13",
+          "required": [
+            "RP-01"
+          ],
+          "found": [
+            "RP-01"
+          ],
+          "ms": 1168.25
+        },
+        {
+          "id": "H14",
+          "required": [
+            "RP-01",
+            "RP-08"
+          ],
+          "found": [
+            "RP-08",
+            "RP-01",
+            "RP-12"
+          ],
+          "ms": 2152.95
+        },
+        {
+          "id": "H15",
+          "required": [
+            "RP-02"
+          ],
+          "found": [],
+          "ms": 1670.27
+        },
+        {
+          "id": "H16",
+          "required": [
+            "RP-03"
+          ],
+          "found": [
+            "RP-03"
+          ],
+          "ms": 1471.51
+        },
+        {
+          "id": "H17",
+          "required": [
+            "RP-03",
+            "RP-04"
+          ],
+          "found": [
+            "RP-03",
+            "RP-04",
+            "RP-02"
+          ],
+          "ms": 1184.02
+        },
+        {
+          "id": "H18",
+          "required": [
+            "RP-04"
+          ],
+          "found": [],
+          "ms": 1267.58
+        },
+        {
+          "id": "H19",
+          "required": [
+            "RP-05"
+          ],
+          "found": [],
+          "ms": 1167.33
+        },
+        {
+          "id": "H20",
+          "required": [
+            "RP-05",
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "RP-03",
+            "RP-05"
+          ],
+          "ms": 1029.03
+        },
+        {
+          "id": "H21",
+          "required": [
+            "RP-06"
+          ],
+          "found": [
+            "RP-06"
+          ],
+          "ms": 1013.16
+        },
+        {
+          "id": "H22",
+          "required": [
+            "RP-06"
+          ],
+          "found": [
+            "RP-06"
+          ],
+          "ms": 1461.58
+        },
+        {
+          "id": "H23",
+          "required": [
+            "RP-07"
+          ],
+          "found": [
+            "RP-07"
+          ],
+          "ms": 1322.32
+        },
+        {
+          "id": "H24",
+          "required": [
+            "RP-07"
+          ],
+          "found": [
+            "RP-07"
+          ],
+          "ms": 1127.42
+        },
+        {
+          "id": "H25",
+          "required": [
+            "RP-08"
+          ],
+          "found": [
+            "RP-08"
+          ],
+          "ms": 1370.46
+        },
+        {
+          "id": "H26",
+          "required": [
+            "RP-08"
+          ],
+          "found": [
+            "RP-09",
+            "RP-08"
+          ],
+          "ms": 1239.69
+        },
+        {
+          "id": "H27",
+          "required": [
+            "RP-09"
+          ],
+          "found": [
+            "RP-09"
+          ],
+          "ms": 1303.15
+        },
+        {
+          "id": "H28",
+          "required": [
+            "RP-09",
+            "RP-03"
+          ],
+          "found": [
+            "RP-03",
+            "RP-09",
+            "RP-05"
+          ],
+          "ms": 1314.36
+        },
+        {
+          "id": "H29",
+          "required": [
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "RP-12"
+          ],
+          "ms": 1453.33
+        },
+        {
+          "id": "H30",
+          "required": [
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "RP-05",
+            "RP-06"
+          ],
+          "ms": 1418.61
+        },
+        {
+          "id": "H31",
+          "required": [
+            "RP-11"
+          ],
+          "found": [
+            "RP-11",
+            "RP-04",
+            "RP-07"
+          ],
+          "ms": 1241.88
+        },
+        {
+          "id": "H32",
+          "required": [
+            "RP-11",
+            "RP-07"
+          ],
+          "found": [
+            "RP-11",
+            "RP-07",
+            "RP-04"
+          ],
+          "ms": 1221.67
+        },
+        {
+          "id": "H33",
+          "required": [
+            "RP-12"
+          ],
+          "found": [],
+          "ms": 1122.56
+        },
+        {
+          "id": "H34",
+          "required": [
+            "RP-05",
+            "LP-05"
+          ],
+          "found": [
+            "LP-05",
+            "RP-05",
+            "RP-04"
+          ],
+          "ms": 1122.47
+        },
+        {
+          "id": "H35",
+          "required": [
+            "LP-01",
+            "LP-02"
+          ],
+          "found": [
+            "LP-02",
+            "LP-03",
+            "RP-02"
+          ],
+          "ms": 1092.72
+        },
+        {
+          "id": "H36",
+          "required": [
+            "RP-06",
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "RP-06"
+          ],
+          "ms": 1088.72
+        },
+        {
+          "id": "H37",
+          "required": [],
+          "found": [],
+          "ms": 1002.83
+        },
+        {
+          "id": "H38",
+          "required": [],
+          "found": [],
+          "ms": 1149.07
+        },
+        {
+          "id": "H39",
+          "required": [],
+          "found": [],
+          "ms": 1052.86
+        },
+        {
+          "id": "H40",
+          "required": [],
+          "found": [],
+          "ms": 907.98
+        },
+        {
+          "id": "H41",
+          "required": [],
+          "found": [],
+          "ms": 952.7
+        },
+        {
+          "id": "H42",
+          "required": [],
+          "found": [],
+          "ms": 1065.91
+        }
+      ]
+    },
+    "rewrite_rerank": {
+      "hit": 29,
+      "positive": 36,
+      "multi_complete": 8,
+      "multi_total": 10,
+      "out_of_scope_with_results": 0,
+      "out_of_scope_total": 6,
+      "p95_ms": 1785.61,
+      "cases": [
+        {
+          "id": "H01",
+          "required": [
+            "LP-01"
+          ],
+          "found": [
+            "LP-01"
+          ],
+          "ms": 1272.03
+        },
+        {
+          "id": "H02",
+          "required": [
+            "LP-01"
+          ],
+          "found": [],
+          "ms": 1265.3
+        },
+        {
+          "id": "H03",
+          "required": [
+            "LP-02"
+          ],
+          "found": [],
+          "ms": 842.24
+        },
+        {
+          "id": "H04",
+          "required": [
+            "LP-02",
+            "LP-03"
+          ],
+          "found": [
+            "LP-03"
+          ],
+          "ms": 782.79
+        },
+        {
+          "id": "H05",
+          "required": [
+            "LP-03"
+          ],
+          "found": [],
+          "ms": 983.77
+        },
+        {
+          "id": "H06",
+          "required": [
+            "LP-03"
+          ],
+          "found": [
+            "LP-03"
+          ],
+          "ms": 1019.58
+        },
+        {
+          "id": "H07",
+          "required": [
+            "LP-04"
+          ],
+          "found": [
+            "LP-04",
+            "RP-04",
+            "RP-03"
+          ],
+          "ms": 1617.02
+        },
+        {
+          "id": "H08",
+          "required": [
+            "LP-04"
+          ],
+          "found": [
+            "LP-04",
+            "RP-03"
+          ],
+          "ms": 1127.82
+        },
+        {
+          "id": "H09",
+          "required": [
+            "LP-05"
+          ],
+          "found": [],
+          "ms": 1176.89
+        },
+        {
+          "id": "H10",
+          "required": [
+            "LP-05"
+          ],
+          "found": [
+            "RP-04",
+            "LP-05",
+            "LP-06"
+          ],
+          "ms": 1284.02
+        },
+        {
+          "id": "H11",
+          "required": [
+            "LP-06"
+          ],
+          "found": [
+            "LP-06",
+            "RP-12",
+            "RP-04"
+          ],
+          "ms": 1325.61
+        },
+        {
+          "id": "H12",
+          "required": [
+            "LP-04",
+            "LP-06"
+          ],
+          "found": [
+            "LP-04",
+            "RP-12",
+            "LP-06"
+          ],
+          "ms": 1505.39
+        },
+        {
+          "id": "H13",
+          "required": [
+            "RP-01"
+          ],
+          "found": [
+            "RP-01"
+          ],
+          "ms": 1491.88
+        },
+        {
+          "id": "H14",
+          "required": [
+            "RP-01",
+            "RP-08"
+          ],
+          "found": [
+            "RP-08",
+            "RP-01",
+            "RP-12"
+          ],
+          "ms": 1748.5
+        },
+        {
+          "id": "H15",
+          "required": [
+            "RP-02"
+          ],
+          "found": [],
+          "ms": 1606.21
+        },
+        {
+          "id": "H16",
+          "required": [
+            "RP-03"
+          ],
+          "found": [
+            "RP-03"
+          ],
+          "ms": 1460.62
+        },
+        {
+          "id": "H17",
+          "required": [
+            "RP-03",
+            "RP-04"
+          ],
+          "found": [
+            "RP-03",
+            "RP-04",
+            "RP-02"
+          ],
+          "ms": 1930.6
+        },
+        {
+          "id": "H18",
+          "required": [
+            "RP-04"
+          ],
+          "found": [],
+          "ms": 1769.78
+        },
+        {
+          "id": "H19",
+          "required": [
+            "RP-05"
+          ],
+          "found": [
+            "RP-05"
+          ],
+          "ms": 1959.21
+        },
+        {
+          "id": "H20",
+          "required": [
+            "RP-05",
+            "RP-10"
+          ],
+          "found": [
+            "RP-05",
+            "RP-10",
+            "RP-03"
+          ],
+          "ms": 1451.81
+        },
+        {
+          "id": "H21",
+          "required": [
+            "RP-06"
+          ],
+          "found": [
+            "RP-06"
+          ],
+          "ms": 1786.44
+        },
+        {
+          "id": "H22",
+          "required": [
+            "RP-06"
+          ],
+          "found": [
+            "RP-06"
+          ],
+          "ms": 1551.97
+        },
+        {
+          "id": "H23",
+          "required": [
+            "RP-07"
+          ],
+          "found": [
+            "RP-07"
+          ],
+          "ms": 1327.72
+        },
+        {
+          "id": "H24",
+          "required": [
+            "RP-07"
+          ],
+          "found": [
+            "RP-07"
+          ],
+          "ms": 1196.37
+        },
+        {
+          "id": "H25",
+          "required": [
+            "RP-08"
+          ],
+          "found": [
+            "RP-08"
+          ],
+          "ms": 1523.94
+        },
+        {
+          "id": "H26",
+          "required": [
+            "RP-08"
+          ],
+          "found": [
+            "RP-09",
+            "RP-08"
+          ],
+          "ms": 1251.61
+        },
+        {
+          "id": "H27",
+          "required": [
+            "RP-09"
+          ],
+          "found": [
+            "RP-09"
+          ],
+          "ms": 1208.01
+        },
+        {
+          "id": "H28",
+          "required": [
+            "RP-09",
+            "RP-03"
+          ],
+          "found": [
+            "RP-03",
+            "RP-09",
+            "RP-05"
+          ],
+          "ms": 1023.85
+        },
+        {
+          "id": "H29",
+          "required": [
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "RP-12"
+          ],
+          "ms": 1081.43
+        },
+        {
+          "id": "H30",
+          "required": [
+            "RP-10"
+          ],
+          "found": [
+            "RP-10",
+            "RP-05",
+            "RP-06"
+          ],
+          "ms": 1061.26
+        },
+        {
+          "id": "H31",
+          "required": [
+            "RP-11"
+          ],
+          "found": [
+            "RP-11",
+            "RP-04",
+            "RP-07"
+          ],
+          "ms": 1175.07
+        },
+        {
+          "id": "H32",
+          "required": [
+            "RP-11",
+            "RP-07"
+          ],
+          "found": [
+            "RP-11",
+            "RP-07",
+            "RP-04"
+          ],
+          "ms": 1121.32
+        },
+        {
+          "id": "H33",
+          "required": [
+            "RP-12"
+          ],
+          "found": [],
+          "ms": 1261.22
+        },
+        {
+          "id": "H34",
+          "required": [
+            "RP-05",
+            "LP-05"
+          ],
+          "found": [
+            "RP-05",
+            "LP-05",
+            "RP-04"
+          ],
+          "ms": 1492.52
+        },
+        {
+          "id": "H35",
+          "required": [
+            "LP-01",
+            "LP-02"
+          ],
+          "found": [
+            "LP-02",
+            "LP-03",
+            "RP-02"
+          ],
+          "ms": 1116.41
+        },
+        {
+          "id": "H36",
+          "required": [
+            "RP-06",
+            "RP-07"
+          ],
+          "found": [
+            "RP-07",
+            "RP-06"
+          ],
+          "ms": 1200.15
+        },
+        {
+          "id": "H37",
+          "required": [],
+          "found": [],
+          "ms": 1381.76
+        },
+        {
+          "id": "H38",
+          "required": [],
+          "found": [],
+          "ms": 1004.38
+        },
+        {
+          "id": "H39",
+          "required": [],
+          "found": [],
+          "ms": 801.91
+        },
+        {
+          "id": "H40",
+          "required": [],
+          "found": [],
+          "ms": 803.14
+        },
+        {
+          "id": "H41",
+          "required": [],
+          "found": [],
+          "ms": 864.95
+        },
+        {
+          "id": "H42",
+          "required": [],
+          "found": [],
+          "ms": 882.93
+        }
+      ]
+    }
+  }
+}

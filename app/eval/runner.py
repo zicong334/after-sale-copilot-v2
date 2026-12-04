@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 import sys
 import time
@@ -31,6 +31,7 @@ from app.llm.client import (
     build_judge_llm,
     build_secondary_judge_llm,
     build_target_llm,
+    request_usage,
 )
 from app.llm.router import FailoverChatLLM
 from app.pii import MaskingChatLLM
@@ -176,7 +177,9 @@ def run_evaluation(
     if strict_real:
         _assert_strict_real(profile, allow_stub_rag=allow_stub_rag)
 
-    workflow = AfterSaleWorkflow(rule_engine=rule_engine, retriever=retriever, llm=target_llm)
+    timings: dict[str, float] = {}
+    workflow = AfterSaleWorkflow(rule_engine=rule_engine, retriever=retriever, llm=target_llm,
+                                 observe_node=timings.__setitem__)
     extra_targets = [fallback_llm.model_name] if fallback_llm is not None else []
     judge = HeterogeneousLLMJudge(
         target_model=target_llm.model_name,
@@ -199,11 +202,17 @@ def run_evaluation(
     results: list[CaseEvalResult] = []
     for case in cases:
         t0 = time.perf_counter()
-        out = workflow.run(
-            user_input=case["user_input"],
-            customer_id="eval-cust",
-            order=case.get("order"),
-        )
+        timings.clear()
+        usage = dict(attempts=0, responses_with_usage=0, prompt_tokens=0, completion_tokens=0)
+        token = request_usage.set(usage)
+        try:
+            out = workflow.run(
+                user_input=case["user_input"],
+                customer_id="eval-cust",
+                order=case.get("order"),
+            )
+        finally:
+            request_usage.reset(token)
         latency_ms = (time.perf_counter() - t0) * 1000.0
 
         actual_intent = str(out.get("intent") or "")
@@ -267,6 +276,8 @@ def run_evaluation(
                 judge_score=verdict.score,
                 judge_passed=verdict.passed,
                 latency_ms=latency_ms,
+                model_usage=usage,
+                node_ms={key: round(ms, 3) for key, ms in timings.items()},
                 failures=failures,
                 expected_intent=expected_intent,
                 actual_intent=actual_intent,
@@ -394,6 +405,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="运行 judge_calibration.json 12 条人工金标对齐校准，输出一致率与 Cohen's Kappa",
     )
+    parser.add_argument(
+        "--local-bge", action="store_true",
+        help="使用已安装的 sentence-transformers 加载 bge-small-zh-v1.5 和 bge-reranker-base",
+    )
     return parser
 
 
@@ -408,7 +423,13 @@ if __name__ == "__main__":
             args.save_report.write_text(json.dumps(out_payload, ensure_ascii=False, indent=2), encoding="utf-8")
         raise SystemExit(0)
 
+    cfg = load_settings()
+    if args.local_bge:
+        cfg = replace(cfg, embedding_provider="sentence_transformers",
+                      embedding_model="BAAI/bge-small-zh-v1.5",
+                      rerank_provider="sentence_transformers", rerank_model="BAAI/bge-reranker-base")
     metrics, details, profile = run_evaluation(
+        settings=cfg,
         cases_path=args.cases,
         suite=args.suite,
         category=args.category,
