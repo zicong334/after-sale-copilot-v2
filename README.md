@@ -22,6 +22,8 @@ py -3.13 -m venv .venv
 
 打开 [买家入口](http://127.0.0.1:8000/) 和 [坐席工作台](http://127.0.0.1:8000/agent.html)。默认演示使用 SQLite、测试模型和本地缓存，无需密钥。可先在买家端选择已签收订单提交申请，再到坐席端审核。Linux/macOS 激活虚拟环境并安装依赖后运行 `bash serve.sh`。
 
+现场评测与演示按 [现场评测与演示手册](docs/evaluation/live-demo.md) 执行。一键离线验收命令为 `python -m app.eval.acceptance --output .tmp/acceptance.json`，本地 BGE 检索复跑使用 `--real-rag`。
+
 ## 设计取舍
 
 - **退款权限。** 规则判断时效、金额和品类，模型处理自然语言意图与政策解释。坐席保留最终审核权。[工作流与节点](app/agent/)
