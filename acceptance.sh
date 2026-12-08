@@ -3,7 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 PY=".venv/bin/python"
-[ -x "$PY" ] || PY="python3"
+if [ ! -x "$PY" ]; then
+    echo "Project .venv is missing. See README.md for setup." >&2
+    exit 1
+fi
 
-export APP_ENV="${APP_ENV:-test}"
 exec "$PY" -m app.eval.acceptance "$@"

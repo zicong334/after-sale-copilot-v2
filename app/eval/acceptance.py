@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -37,10 +38,14 @@ def _command_text(command: Sequence[str]) -> str:
 def run_stage(name: str, command: Sequence[str], cwd: Path = PROJECT_ROOT) -> dict[str, Any]:
     """Run one command and return a serialisable stage record."""
     started = perf_counter()
+    env = {**os.environ, "APP_ENV": "test", "PYTHONIOENCODING": "utf-8"}
+    for key in ("DATABASE_URL", "REDIS_URL", "LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING"):
+        env.pop(key, None)
     try:
         completed = subprocess.run(
             list(command),
             cwd=cwd,
+            env=env,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -100,18 +105,6 @@ def build_stages(real_rag: bool, depth5: bool) -> list[tuple[str, Sequence[str]]
     python = sys.executable
     stages: list[tuple[str, Sequence[str]]] = [
         ("offline_regression", [python, "-m", "pytest", "-q"]),
-        (
-            "concurrency_and_duplicate_guard",
-            [
-                python,
-                "-m",
-                "pytest",
-                "-q",
-                "tests/test_security_and_resilience.py",
-                "-k",
-                "short_transaction_cancel_race_and_partial_unique_index or duplicate_ticket_guard_allows_reopen_after_cancel",
-            ],
-        ),
     ]
     if real_rag:
         stages.append(
@@ -145,6 +138,7 @@ def build_stages(real_rag: bool, depth5: bool) -> list[tuple[str, Sequence[str]]
 
 
 def run_acceptance(*, output: Path, real_rag: bool = False, depth5: bool = False) -> dict[str, Any]:
+    real_rag = real_rag or depth5
     output = output if output.is_absolute() else PROJECT_ROOT / output
     report: dict[str, Any] = {
         "started_at": _utc_now(),
@@ -165,7 +159,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path(".tmp/acceptance.json"))
     parser.add_argument("--real-rag", action="store_true", help="run the local BGE retrieval benchmark")
-    parser.add_argument("--depth5", action="store_true", help="also compare retrieval recall depth 5")
+    parser.add_argument("--depth5", action="store_true", help="run local BGE at both recall depths 10 and 5")
     args = parser.parse_args()
     report = run_acceptance(output=args.output, real_rag=args.real_rag, depth5=args.depth5)
     # Windows consoles may still use GBK even when report files are UTF-8.

@@ -16,7 +16,8 @@ htmlcov/
 *.sqlite3
 *.log
 
-# Badcase drafts isolation zone (never commit raw user drafts directly)
+# Local planning and evaluation drafts
+docs/superpowers/
 data/eval/drafts/
 
 # OS / IDE
