@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -279,10 +279,23 @@ def review_after_sale(
     if ticket.status in TERMINAL_TICKET_STATUSES:
         raise ValueError(f"售后单已处于终态 {ticket.status}，禁止重复审核")
 
-    ticket.reviewer_id = reviewer_id
-    ticket.review_note = note
-    ticket.status = "APPROVED" if approve else "REJECTED"
-    ticket.updated_at = utc_now()
+    # SQLite 方言会忽略 FOR UPDATE，读-检-写存在竞态窗口（50 并发压测实测 3 线程穿窗）；
+    # 权威写入一律改为带终态守卫的条件 UPDATE，由受影响行数裁决胜负，两种后端下均原子。
+    new_status = "APPROVED" if approve else "REJECTED"
+    guard = session.execute(
+        update(AfterSaleTicket)
+        .where(AfterSaleTicket.ticket_id == ticket_id)
+        .where(AfterSaleTicket.status.notin_(TERMINAL_TICKET_STATUSES))
+        .values(
+            reviewer_id=reviewer_id,
+            review_note=note,
+            status=new_status,
+            updated_at=utc_now(),
+        )
+    )
+    if guard.rowcount != 1:
+        session.rollback()
+        raise ValueError("售后单已被其他坐席先行审核，禁止重复审核")
 
     if approve:
         order = session.execute(
@@ -292,4 +305,5 @@ def review_after_sale(
             order.status = "REFUNDED"
 
     session.commit()
+    session.refresh(ticket)
     return ticket

@@ -32,6 +32,10 @@ H07 问「快递盒瘪了，人还在驿站，要当场留什么凭据？」。�
 
 9 道政策或订单题各发起两次业务模型调用，另外 3 道拦截或转人工样本均未调用模型。共 18 次调用，服务端回报输入 5,441 token、输出 1,424 token。9 道模型题的节点耗时中位数分别为意图识别 1.34 秒、检索 2.79 秒、判责与生成 2.17 秒。全部 12 题工作流 P95 为 9.75 秒。样本和模型版本均与 V2 全量不同，不能用两个 P95 计算优化幅度。token 统计只覆盖业务模型，费用取决于实际账单。
 
+## 离线高并发压测（撞库）
+
+零外部 API、确定性 Mock 判责（均匀抖动 0.5~2.0s，固定种子）下的 50/50/30 并发实测：同单发起恰好 1 单落库、49 路去重拒绝、`database is locked` 0 次；并发审核压测暴露 SQLite 下读-检-写竞态窗口（修复前 3/30 穿窗），改条件原子 UPDATE 后复跑 1/30。[报告与逐请求数据](concurrency_load_report.md) · [原始工件](concurrency_load_report.json)。
+
 ## 复现
 
 在仓库根目录启用虚拟环境并安装 requirements.txt。真实本地 BGE 另需 sentence-transformers 和两份模型权重。本次检索实验在 i5-13400 CPU 上使用 4 个 OpenMP 线程，串行逐题计时，排除建库与权重加载。延迟为单次本机观测。
@@ -43,6 +47,7 @@ python -m app.eval.retrieval_benchmark --output .tmp/retrieval-depth10.json
 python -m app.eval.retrieval_benchmark --recall-depth 5 --output .tmp/retrieval-depth5.json
 $env:APP_ENV='test'
 python -m app.eval.runner --suite all --save-report .tmp/offline.json
+python -X utf8 benchmarks/copilot_concurrency_load.py
 ```
 
 业务模型冒烟可在 dev 环境配置 DEV_LLM_API_KEY 后运行 `python -m app.eval.runner --local-bge --suite smoke --save-report .tmp/business-smoke-full.json`。查看 runtime_profile 以确认组件实际模式。独立裁判缺席时只使用硬断言、时延与调用量。有可用的异源裁判后配置 dev 的 judge_llm，并用 `--suite all --strict-real` 跑全链路。
