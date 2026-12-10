@@ -86,6 +86,10 @@
   ASC.orderStatus = (s) => pick(ORDER_STATUS, s);
   ASC.ticketStatus = (s) => pick(TICKET_STATUS, s);
   ASC.verdictMeta = (s) => pick(VERDICT, s);
+  ASC.verdictToneByLabel = (label) => {
+    for (const k of Object.keys(VERDICT)) { if (VERDICT[k].label === label) return VERDICT[k].tone; }
+    return "muted";
+  };
   ASC.intentLabel = (s) => INTENT[String(s || "")] || String(s || "未知");
   ASC.carrierLabel = (c) => CARRIER[String(c || "").toUpperCase()] || String(c || "未知承运商");
 
