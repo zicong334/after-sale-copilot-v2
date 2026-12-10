@@ -16,7 +16,13 @@ def test_depth5_alone_runs_both_benchmarks_and_reports_failure(monkeypatch, tmp_
 
     monkeypatch.setattr(acceptance, "run_stage", run_stage)
     assert acceptance.main() == 1
-    assert calls == ["offline_regression", "retrieval_depth10", "retrieval_depth5"]
+    assert calls == [
+        "public_hygiene",
+        "offline_regression",
+        "offline_eval_smoke",
+        "retrieval_depth10",
+        "retrieval_depth5",
+    ]
     assert (tmp_path / "report.json").is_file()
 
 

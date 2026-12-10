@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, replace
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -412,11 +413,26 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _git_rev() -> str:
+    """产生报告时的 commit SHA，用于把评测数字绑定到具体代码版本；git 不可用时返回空串。"""
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return out.stdout.strip() if out.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
 if __name__ == "__main__":
     args = _build_arg_parser().parse_args()
     if args.calibrate:
         report, cal_details = run_judge_calibration(strict_real=args.strict_real)
-        out_payload = {"judge_alignment": report.to_dict(), "details": cal_details}
+        out_payload = {"git_sha": _git_rev(), "judge_alignment": report.to_dict(), "details": cal_details}
         print(json.dumps(out_payload, ensure_ascii=False, indent=2))
         if args.save_report is not None:
             args.save_report.parent.mkdir(parents=True, exist_ok=True)
@@ -438,6 +454,7 @@ if __name__ == "__main__":
         return_profile=True,
     )
     payload = {
+        "git_sha": _git_rev(),
         "suite": args.suite,
         "category": args.category,
         "runtime_profile": profile,

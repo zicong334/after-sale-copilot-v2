@@ -10,6 +10,8 @@
 
 **项目证据**　历史真实模型评测共 58 题，综合通过 51 题，工作流 P95 为 12.98 秒。另用 42 道新题检验检索组件，发现固定阈值会漏掉口语化的正常咨询。[实验与逐例报告](docs/evaluation/README.md) · [业务流程图](docs/售后Copilot_核心业务主流程图_高清版.png) · [集成测试记录](https://github.com/zicong334/after-sale-copilot-v2/actions/runs/47292201360)
 
+> 口径说明：51/58 保留历史版本口径（对应提交 2c5a725，报告未内嵌运行 SHA；后续提交扩展了同义断言），详见[实验说明](docs/evaluation/README.md)。
+
 ## 本地体验
 
 从仓库根目录运行。Windows 下使用 Python 3.13 和 PowerShell。
@@ -22,7 +24,7 @@ py -3.13 -m venv .venv
 
 打开 [买家入口](http://127.0.0.1:8000/) 和 [坐席工作台](http://127.0.0.1:8000/agent.html)。默认演示使用 SQLite、测试模型和本地缓存，无需密钥。可先在买家端选择已签收订单提交申请，再到坐席端审核。Linux/macOS 激活虚拟环境并安装依赖后运行 `bash serve.sh`。
 
-现场评测与演示见 [演示手册](docs/evaluation/live-demo.md)。Windows 运行 `.\acceptance.bat`，Linux/macOS 运行 `bash acceptance.sh`，两者均使用项目虚拟环境。加上 `--real-rag --depth5` 可复跑两档本地 BGE 检索基准。
+一键验收：Windows 运行 `.\acceptance.bat`，Linux/macOS 运行 `bash acceptance.sh`，两者均使用项目虚拟环境。加上 `--real-rag --depth5` 可复跑两档本地 BGE 检索基准。
 
 ## 设计取舍
 
@@ -51,4 +53,4 @@ $env:APP_ENV='test'
 .\.venv\Scripts\python -m app.eval.runner --suite all --save-report .tmp/offline.json
 ```
 
-真实模型、留出题检索消融、指标分母与计时范围见[实验说明](docs/evaluation/README.md)。开发记录见[](progress.md)。
+真实模型、留出题检索消融、指标分母与计时范围见[实验说明](docs/evaluation/README.md)。

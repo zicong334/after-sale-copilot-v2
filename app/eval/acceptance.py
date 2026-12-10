@@ -1,4 +1,4 @@
-"""One-command acceptance checks for the live  demonstration.
+"""One-command acceptance checks for local runs and CI.
 
 Run with ``python -m app.eval.acceptance``. The default path is offline and
 does not download models or call an external LLM. Local BGE retrieval is
@@ -104,7 +104,9 @@ def validate_reports() -> dict[str, Any]:
 def build_stages(real_rag: bool, depth5: bool) -> list[tuple[str, Sequence[str]]]:
     python = sys.executable
     stages: list[tuple[str, Sequence[str]]] = [
+        ("public_hygiene", [python, "-m", "app.eval.hygiene"]),
         ("offline_regression", [python, "-m", "pytest", "-q"]),
+        ("offline_eval_smoke", [python, "-m", "app.eval.runner", "--suite", "smoke"]),
     ]
     if real_rag:
         stages.append(
