@@ -347,19 +347,34 @@
       /* ---------------------------------------------------------- 对话 */
       function metaNodes(items) {
         return (items || []).filter(Boolean).map(function (t) {
-          return el("span", { text: t });
+          var tone = "muted";
+          if (t.indexOf("判责：") === 0) {
+            tone = ASC.verdictToneByLabel(t.slice(3));
+          } else if (t.indexOf("意图：") === 0) {
+            tone = t.indexOf("风控拦截") >= 0 ? "danger" : "info";
+          } else if (t.indexOf("命中语义缓存") === 0) {
+            tone = "ok";
+          }
+          return el("span", { class: "meta-pill tone-" + tone, text: t });
         });
       }
 
       function citationNodes(citations) {
         if (!Array.isArray(citations) || !citations.length) return null;
+        // 对客展示条款标题与原文摘录，绝不泄露内部条款代号（RP-xx / LP-xx）
         var list = el("div", { class: "cite-list" });
-        citations.forEach(function (c) {
-          // 对客仅展示政策标题，绝不泄露内部条款代号（RP-xx / LP-xx）
+        citations.forEach(function (c, i) {
+          var pct = Math.max(0, Math.min(1, Number(c.score) || 0)) * 100;
           list.appendChild(
-            el("span", { class: "cite-chip" }, [
-              el("b", { text: "参考条款" }),
-              el("span", { text: "《" + (c.title || "店铺售后政策") + "》" }),
+            el("div", { class: "cite-card" }, [
+              el("div", { class: "cite-head" }, [
+                el("span", { class: "cite-no", text: "依据 " + (c.index || i + 1) }),
+                el("span", { class: "cite-score", title: "检索相关度" }, [
+                  el("i", { style: { width: pct.toFixed(0) + "%" } }),
+                ]),
+              ]),
+              el("b", { class: "cite-title", text: "《" + (c.title || "店铺售后政策") + "》" }),
+              c.snippet ? el("p", { class: "cite-snippet", text: c.snippet + (String(c.snippet).length >= 120 ? "…" : "") }) : null,
             ])
           );
         });
