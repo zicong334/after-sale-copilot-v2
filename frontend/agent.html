@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7c6b'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='700' fill='%23ffffff' font-family='sans-serif'%3E%E5%AE%A1%3C/text%3E%3C/svg%3E" />
   <title>安心退 · 售后 Copilot v2（坐席审核工作台）</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -84,6 +85,7 @@
         filter: "all",
         keyword: "",
         timer: null,
+        activeReviewTicketId: null,
       };
 
       /* ---------------------------------------------------------- 概览 */
@@ -255,6 +257,15 @@
           var data = await ASC.api("/api/v2/tickets", { accountId: ACCOUNT });
           state.tickets = data.tickets || [];
           render();
+          if (state.activeReviewTicketId) {
+            var cur = state.tickets.find(function (t) { return t.ticket_id === state.activeReviewTicketId; });
+            if (!cur || ASC.TERMINAL_TICKET.has(cur.status)) {
+              var staleId = state.activeReviewTicketId;
+              state.activeReviewTicketId = null;
+              ASC.closeModal();
+              ASC.toast("工单 " + staleId + " 已被裁决或取消，审核弹窗已自动关闭", "warn");
+            }
+          }
         } catch (err) {
           clear(box);
           box.appendChild(ASC.emptyState("工单加载失败", err.message));
@@ -311,6 +322,8 @@
           ]),
         ]);
 
+        state.activeReviewTicketId = ticket.ticket_id;
+        var hadConflict = false;
         var done = await ASC.modal({
           title: approve ? "人工审核通过 · 放行退款" : "人工驳回售后申请",
           description: approve
@@ -322,15 +335,24 @@
           onConfirm: async function () {
             var text = note.value.trim();
             if (!text) throw new Error("请填写审核备注，便于后续追溯");
-            await ASC.api("/api/v2/after-sales/" + encodeURIComponent(ticket.ticket_id) + "/review", {
-              method: "POST",
-              accountId: ACCOUNT,
-              body: { reviewer_id: ACCOUNT, approve: approve, note: text },
-            });
+            try {
+              await ASC.api("/api/v2/after-sales/" + encodeURIComponent(ticket.ticket_id) + "/review", {
+                method: "POST",
+                accountId: ACCOUNT,
+                body: { reviewer_id: ACCOUNT, approve: approve, note: text },
+              });
+            } catch (err) {
+              if (err && err.status === 400) hadConflict = true;
+              throw err;
+            }
             return true;
           },
         });
-        if (!done) return;
+        state.activeReviewTicketId = null;
+        if (!done) {
+          if (hadConflict) await loadTickets(true);
+          return;
+        }
         ASC.toast(
           (approve ? "已批准退款：" : "已驳回：") + ticket.ticket_id,
           approve ? "success" : "warn"

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7c6b'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='700' fill='%23ffffff' font-family='sans-serif'%3E%E5%AE%89%3C/text%3E%3C/svg%3E" />
   <title>安心退 · 售后 Copilot v2（买家端）</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -113,13 +114,14 @@
         tickets: [],
         selectedOrderId: null,
         sending: false,
+        sessionSeq: 0,
       };
 
       /* ---------------------------------------------------------- 工具 */
       function activeTicketByOrder() {
         var map = new Map();
         state.tickets.forEach(function (t) {
-          if (!ASC.REOPEN_TICKET.has(t.status)) map.set(t.order_id, t);
+          if (ASC.OPEN_TICKET.has(t.status) && !map.has(t.order_id)) map.set(t.order_id, t);
         });
         return map;
       }
@@ -219,15 +221,18 @@
 
       async function loadOrders(silent) {
         var box = document.getElementById("orderList");
+        var seq = state.sessionSeq;
         if (!silent) {
           clear(box);
           box.appendChild(ASC.skeletonList(3, 132));
         }
         try {
           var data = await ASC.api("/api/v2/orders", { accountId: state.accountId });
+          if (seq !== state.sessionSeq) return;
           state.orders = data.orders || [];
           renderOrders();
         } catch (err) {
+          if (seq !== state.sessionSeq) return;
           clear(box);
           box.appendChild(ASC.emptyState("订单加载失败", err.message));
           ASC.toast("订单加载失败：" + err.message, "error");
@@ -283,16 +288,19 @@
 
       async function loadTickets(silent) {
         var box = document.getElementById("ticketList");
+        var seq = state.sessionSeq;
         if (!silent) {
           clear(box);
           box.appendChild(ASC.skeletonList(2, 96));
         }
         try {
           var data = await ASC.api("/api/v2/tickets", { accountId: state.accountId });
+          if (seq !== state.sessionSeq) return;
           state.tickets = data.tickets || [];
           renderTickets();
           renderOrders();
         } catch (err) {
+          if (seq !== state.sessionSeq) return;
           clear(box);
           box.appendChild(ASC.emptyState("售后单加载失败", err.message));
           ASC.toast("售后单加载失败：" + err.message, "error");
@@ -364,17 +372,28 @@
         // 对客展示条款标题与原文摘录，绝不泄露内部条款代号（RP-xx / LP-xx）
         var list = el("div", { class: "cite-list" });
         citations.forEach(function (c, i) {
-          var pct = Math.max(0, Math.min(1, Number(c.score) || 0)) * 100;
+          var hasScore = c.score !== null && c.score !== undefined && c.score !== "" && Number.isFinite(Number(c.score));
+          var pct = hasScore ? Math.max(0, Math.min(1, Number(c.score))) * 100 : 0;
+          var pctText = pct.toFixed(0) + "%";
+          var scoreNode = hasScore
+            ? el("span", {
+                class: "cite-score",
+                role: "progressbar",
+                "aria-valuemin": "0",
+                "aria-valuemax": "100",
+                "aria-valuenow": pct.toFixed(0),
+                "aria-label": "检索相关度 " + pctText,
+                title: "检索相关度 " + pctText,
+              }, [el("i", { style: { width: pctText } })])
+            : el("span", { class: "cite-no", text: "相关度 —", title: "未提供检索相关度分值" });
           list.appendChild(
             el("div", { class: "cite-card" }, [
               el("div", { class: "cite-head" }, [
                 el("span", { class: "cite-no", text: "依据 " + (c.index || i + 1) }),
-                el("span", { class: "cite-score", title: "检索相关度" }, [
-                  el("i", { style: { width: pct.toFixed(0) + "%" } }),
-                ]),
+                scoreNode,
               ]),
               el("b", { class: "cite-title", text: "《" + (c.title || "店铺售后政策") + "》" }),
-              c.snippet ? el("p", { class: "cite-snippet", text: c.snippet + (String(c.snippet).length >= 120 ? "…" : "") }) : null,
+              c.snippet ? el("p", { class: "cite-snippet", text: String(c.snippet) + (c.truncated ? "…" : "") }) : null,
             ])
           );
         });
@@ -450,16 +469,19 @@
         setBusy(true);
         setTyping(true);
         var started = performance.now();
+        var reqSeq = state.sessionSeq;
+        var reqAccount = state.accountId;
         try {
           var data = await ASC.api("/api/v2/after-sales/consult", {
             method: "POST",
-            accountId: state.accountId,
+            accountId: reqAccount,
             body: {
-              customer_id: state.accountId,
+              customer_id: reqAccount,
               query: q,
               order_id: state.selectedOrderId,
             },
           });
+          if (reqSeq !== state.sessionSeq || reqAccount !== state.accountId) return;
           setTyping(false);
           var meta = [
             "意图：" + ASC.intentLabel(data.intent),
@@ -475,6 +497,7 @@
             citations: data.citations,
           });
         } catch (err) {
+          if (reqSeq !== state.sessionSeq || reqAccount !== state.accountId) return;
           setTyping(false);
           appendMessage({ role: "bot", tone: "error", text: "请求未成功：" + err.message });
           ASC.toast(err.message, "error");
@@ -619,7 +642,7 @@
       });
 
       document.getElementById("refreshOrdersBtn").addEventListener("click", function () {
-        loadOrders(false);
+        Promise.all([loadOrders(false), loadTickets(false)]);
       });
       document.getElementById("refreshTicketsBtn").addEventListener("click", function () {
         loadTickets(false);
@@ -627,17 +650,28 @@
 
       document.getElementById("accountSelect").addEventListener("change", async function (e) {
         var next = e.target.value;
+        var seq = ++state.sessionSeq;
         state.accountId = next;
         state.selectedOrderId = null;
+        state.sending = false;
         state.orders = [];
         state.tickets = [];
+        setBusy(false);
+        setTyping(false);
+        clear(document.getElementById("chatBox"));
         updateSelectedOrderUI();
         try {
           var auth = await ASC.getToken(next, true);
+          if (seq !== state.sessionSeq) return;
           state.displayName = auth.display_name || next;
           appendSystem("已切换演示身份：" + state.displayName);
+          appendMessage({
+            role: "bot",
+            text: "您好，" + state.displayName + "！我是「安心退」售后智能助手。您可以在左侧订单上发起售后，或直接咨询退换货与物流政策。",
+          });
           await Promise.all([loadOrders(false), loadTickets(false)]);
         } catch (err) {
+          if (seq !== state.sessionSeq) return;
           ASC.toast("切换身份失败：" + err.message, "error");
         }
       });

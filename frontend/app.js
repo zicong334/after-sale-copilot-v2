@@ -69,7 +69,7 @@
     NEED_HUMAN: { label: "需人工复核", tone: "warn" },
     INFO_ONLY: { label: "仅政策解答", tone: "muted" },
     BLOCKED: { label: "风控拦截", tone: "danger" },
-    NOT_APPLICABLE: { label: "未启用 AI 判责", tone: "muted" },
+    NOT_APPLICABLE: { label: "未触发 AI", tone: "muted" },
   };
   const INTENT = {
     policy_qa: "政策问答",
@@ -109,7 +109,7 @@
 
   ASC.badge = function badge(meta, prefix) {
     return ASC.el("span", { class: "badge " + (meta.tone || "muted") }, [
-      prefix ? ASC.el("span", { class: "badge-prefix", text: prefix }) : null,
+      prefix ? ASC.el("span", { class: "badge-prefix", text: prefix + "：" }) : null,
       ASC.el("span", { text: meta.label }),
     ]);
   };
@@ -225,6 +225,12 @@
   };
 
   /* ------------------------------------------------------------------ Modal（可访问对话框） */
+  let activeModalClose = null;
+
+  ASC.closeModal = function closeModal() {
+    if (activeModalClose) activeModalClose(null);
+  };
+
   function trapFocus(event, root) {
     const nodes = Array.prototype.slice
       .call(root.querySelectorAll("button, textarea, input, select, [tabindex]"))
@@ -281,9 +287,11 @@
       const overlay = ASC.el("div", { class: "modal-overlay" }, [dialog]);
 
       let closed = false;
+      let submitting = false;
       function close(result) {
-        if (closed) return;
+        if (closed || submitting) return;
         closed = true;
+        if (activeModalClose === close) activeModalClose = null;
         document.removeEventListener("keydown", onKey, true);
         overlay.classList.add("leaving");
         document.body.classList.remove("modal-open");
@@ -293,6 +301,7 @@
         if (prevFocus && typeof prevFocus.focus === "function") prevFocus.focus();
         resolve(result);
       }
+      activeModalClose = close;
       function onKey(event) {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -317,7 +326,9 @@
           close(true);
           return;
         }
+        if (submitting) return;
         const label = btnOk.textContent;
+        submitting = true;
         btnOk.disabled = true;
         btnCancel.disabled = true;
         btnOk.classList.add("loading");
@@ -325,11 +336,14 @@
         errBox.hidden = true;
         try {
           const result = await o.onConfirm();
+          submitting = false;
           if (result === false) showError("操作未完成，请检查输入后重试");
           else close(result === undefined ? true : result);
         } catch (err) {
+          submitting = false;
           showError(err && err.message ? err.message : "操作失败");
         } finally {
+          submitting = false;
           btnOk.disabled = false;
           btnCancel.disabled = false;
           btnOk.classList.remove("loading");
