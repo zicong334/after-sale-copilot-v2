@@ -9,6 +9,8 @@ pgvector==0.5.1
 redis==8.2.0
 PyYAML==6.0.4
 httpx==0.29.0
+# 升级需重跑 MCP 工具 schema 测试
+mcp==1.29.0
 # numpy 支撑进程内向量打分与 RRF 融合，其矩阵运算/排序语义是检索行为的依赖项；升级需重跑检索消融基准。
 numpy==2.5.5
 rank-bm25==0.2.2

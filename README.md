@@ -2,6 +2,21 @@
 
 买家问「不是质量问题，只是不喜欢颜色，签收第九天还能退吗？」系统先区分质量退换与七天无理由，再读取订单签收时间，由规则判断资格。买家看到解释和政策引用，坐席看到判责依据并决定是否批准退款。
 
+## 30 秒验证表（能力 ↔ 证据文件 ↔ 复算命令）
+
+**LangGraph 1.2.25 五节点 StateGraph · BM25/dense/RRF + bge-reranker-base · Redis 语义缓存 · 只读 MCP 服务端 · 真 PG16/Redis7 CI**
+
+| 能力 | 证据文件 | 一条命令复算 |
+|---|---|---|
+| LangGraph 五节点 StateGraph + PostgresSaver | `requirements.txt`、`app/agent/workflow.py`、`app/agent/nodes/` | `python -c "import langgraph; print(langgraph.__version__)"` |
+| 混合召回 + 交叉编码器精排（含五变体消融） | `app/rag/hybrid_retriever.py`、`app/rag/reranker.py`、`app/eval/retrieval_benchmark.py` | `python -m app.eval.retrieval_benchmark` |
+| 只读 MCP 服务端（3 工具 + 只读负控 + 租户隔离） | `app/mcp/server.py`、`tests/test_mcp_server.py`、`docs/mcp_demo.md` | `python -m pytest tests/test_mcp_server.py -v` |
+| Redis 语义缓存（hash 索引 + TTL + 隐私准入） | `app/rag/semantic_cache.py`、`app/main.py` | `python -m pytest tests -k cache -v` |
+| 3 job CI（含真 PG16+pgvector / Redis7 / Alembic 双向迁移） | `.github/workflows/ci.yml` | `python -m app.eval.hygiene` |
+| 40 单测 + 12 冒烟 + 58 题离线回归 | `tests/`、`app/eval/` | `python -m pytest tests -q` / `python -m app.eval.runner --suite smoke` |
+
+> **边界与声明**：本地演示使用 seed 订单与测试桩模型，**无生产流量**；完整零密钥复算路径见 [REPRODUCE.md](REPRODUCE.md)。
+
 | 订单阶段 | 系统如何处理 |
 |---|---|
 | 待发货 / 运输中 | 按订单状态处理发货拦截或物流拦件，交由坐席审核 |
